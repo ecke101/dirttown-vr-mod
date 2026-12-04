@@ -121,8 +121,7 @@ int main() {
             filter.setView(0, view);
             filter.captureDepth(0, commands.Get(), sources[1].Get(),
                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            filter.resolve(0, commands.Get(), sources[0].Get());
-            auto* resolved = filter.resolvedResource(0);
+            auto* resolved = filter.resolve(0, commands.Get(), sources[0].Get());
             auto desc = resolved->GetDesc();
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT readFootprint{};
             UINT64 readBytes;

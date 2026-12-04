@@ -168,19 +168,6 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
                                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                      nullptr, IID_PPV_ARGS(&copies[eye])),
                      "Create eye capture texture");
-            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-            view.Format = desc.Format;
-            // The game's final colour is gamma encoded in an UNORM target.
-            if (view.Format == DXGI_FORMAT_R8G8B8A8_UNORM)
-                view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-            if (view.Format == DXGI_FORMAT_B8G8R8A8_UNORM)
-                view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            view.Texture2D.MipLevels = 1;
-            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            auto handle = srvHeap->GetCPUDescriptorHandleForHeapStart();
-            handle.ptr += eye * srvStride;
-            device->CreateShaderResourceView(copies[eye].Get(), &view, handle);
             std::printf("Game eye capture: %llu x %u, DXGI format %u, source state 0x%x\n",
                         desc.Width, desc.Height, desc.Format, state);
         }
@@ -199,11 +186,10 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         check_hr(commands->Reset(allocator.Get(), pipeline.Get()), "Reset eye commands");
         hud.uploadIfChanged(commands.Get());
         for (unsigned i = 0; i < 2; ++i) {
-            auto resolved = temporal.resolve(i, commands.Get(), copies[i].Get());
+            auto* resolved = temporal.resolve(i, commands.Get(), copies[i].Get());
             auto destination = srvHeap->GetCPUDescriptorHandleForHeapStart();
             destination.ptr += i * srvStride;
-            device->CopyDescriptorsSimple(1, destination, resolved,
-                                          D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            createTextureView(device.Get(), resolved, eyeColourFormat(resolved), destination);
             ID3D12DescriptorHeap* heaps[] = {srvHeap.Get()};
             commands->SetDescriptorHeaps(1, heaps);
             commands->SetPipelineState(pipeline.Get());

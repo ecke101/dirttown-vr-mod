@@ -3,6 +3,26 @@
 #include <d3dcompiler.h>
 
 namespace dtvr {
+inline void createTextureView(ID3D12Device* device, ID3D12Resource* resource, DXGI_FORMAT format,
+                              D3D12_CPU_DESCRIPTOR_HANDLE destination) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Texture2D.MipLevels = 1;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    device->CreateShaderResourceView(resource, &view, destination);
+}
+
+inline DXGI_FORMAT eyeColourFormat(ID3D12Resource* colour) {
+    const auto format = colour->GetDesc().Format;
+    // The game's final colour is gamma-encoded. History textures are linear float.
+    if (format == DXGI_FORMAT_R8G8B8A8_TYPELESS || format == DXGI_FORMAT_R8G8B8A8_UNORM)
+        return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    if (format == DXGI_FORMAT_B8G8R8A8_TYPELESS || format == DXGI_FORMAT_B8G8R8A8_UNORM)
+        return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    return format;
+}
+
 struct TemporalView {
     Matrix inverseJitteredVP = identity(), unjitteredVP = identity();
     std::array<double, 3> origin{};
@@ -41,14 +61,6 @@ class TemporalFilter {
         auto h = rtvHeap->GetCPUDescriptorHandleForHeapStart();
         h.ptr += index * rtvStride;
         return h;
-    }
-    void resourceView(ID3D12Resource* resource, DXGI_FORMAT format, unsigned index) {
-        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-        view.Format = format;
-        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        view.Texture2D.MipLevels = 1;
-        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        device->CreateShaderResourceView(resource, &view, srvCpu(index));
     }
     ComPtr<ID3D12Resource> makeImage(DXGI_FORMAT format, bool target) {
         D3D12_RESOURCE_DESC d{};
@@ -157,9 +169,10 @@ class TemporalFilter {
                 auto& image = eyes[eye].images[j];
                 image.colour = makeImage(DXGI_FORMAT_R16G16B16A16_FLOAT, true);
                 image.depth = makeImage(DXGI_FORMAT_R32_FLOAT, true);
-                resourceView(image.colour.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT,
-                             eye * 6 + 2 + j * 2);
-                resourceView(image.depth.Get(), DXGI_FORMAT_R32_FLOAT, eye * 6 + 3 + j * 2);
+                createTextureView(device.Get(), image.colour.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT,
+                                  srvCpu(eye * 6 + 2 + j * 2));
+                createTextureView(device.Get(), image.depth.Get(), DXGI_FORMAT_R32_FLOAT,
+                                  srvCpu(eye * 6 + 3 + j * 2));
                 device->CreateRenderTargetView(image.colour.Get(), nullptr, rtv(eye * 4 + j * 2));
                 device->CreateRenderTargetView(image.depth.Get(), nullptr,
                                                rtv(eye * 4 + j * 2 + 1));
@@ -180,9 +193,6 @@ class TemporalFilter {
     void setView(unsigned eye, const TemporalView& view) {
         eyes[eye].current = view;
     }
-    ID3D12Resource* resolvedResource(unsigned eye) {
-        return eyes[eye].images[1 - eyes[eye].writeIndex].colour.Get();
-    }
     void captureDepth(unsigned index, ID3D12GraphicsCommandList* commands, ID3D12Resource* source,
                       D3D12_RESOURCE_STATES state) {
         if (!enabled)
@@ -199,7 +209,8 @@ class TemporalFilter {
                                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                      nullptr, IID_PPV_ARGS(&eye.normalDepth)),
                      "Create temporal depth capture");
-            resourceView(eye.normalDepth.Get(), desc.Format, index * 6 + 1);
+            createTextureView(device.Get(), eye.normalDepth.Get(), desc.Format,
+                              srvCpu(index * 6 + 1));
             std::printf("Temporal normal/depth capture: eye %u, DXGI format %u\n", index,
                         desc.Format);
         }
@@ -213,20 +224,14 @@ class TemporalFilter {
             std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         commands->ResourceBarrier(2, barriers.data());
     }
-    D3D12_CPU_DESCRIPTOR_HANDLE resolve(unsigned index, ID3D12GraphicsCommandList* commands,
-                                        ID3D12Resource* source) {
-        auto format = source->GetDesc().Format;
-        // The colour copy is typeless; sample the gamma-encoded source as sRGB.
-        if (format == DXGI_FORMAT_R8G8B8A8_TYPELESS || format == DXGI_FORMAT_R8G8B8A8_UNORM)
-            format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-        if (format == DXGI_FORMAT_B8G8R8A8_TYPELESS || format == DXGI_FORMAT_B8G8R8A8_UNORM)
-            format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-        resourceView(source, format, index * 6);
+    ID3D12Resource* resolve(unsigned index, ID3D12GraphicsCommandList* commands,
+                            ID3D12Resource* source) {
         auto& eye = eyes[index];
         if (!enabled) {
             eye.valid = false;
-            return srvCpu(index * 6);
+            return source;
         }
+        createTextureView(device.Get(), source, eyeColourFormat(source), srvCpu(index * 6));
         if (!eye.normalDepth)
             throw std::runtime_error("Temporal resolve needs normal/depth capture");
         const auto& current = eye.current;
@@ -286,7 +291,7 @@ class TemporalFilter {
         eye.previous = current;
         eye.valid = true;
         eye.writeIndex = read;
-        return srvCpu(index * 6 + 2 + write * 2);
+        return output.colour.Get();
     }
 };
 } // namespace dtvr

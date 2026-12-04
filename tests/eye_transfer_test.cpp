@@ -2,10 +2,7 @@
 #include <io.h>
 
 using namespace dtvr;
-int main(int argc, char**) {
-    std::freopen("eye-transfer-test.log", "w", stdout);
-    _dup2(_fileno(stdout), _fileno(stderr));
-    setvbuf(stdout, nullptr, _IONBF, 0);
+static int testEyeTransfer(bool useD3D11, bool antialiasing) {
     try {
         ComPtr<ID3D12Device> device;
         check_hr(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
@@ -14,7 +11,7 @@ int main(int argc, char**) {
         D3D12_COMMAND_QUEUE_DESC q{};
         check_hr(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Create test queue");
         XrBridge xr;
-        xr.useD3D11 = argc > 1;
+        xr.useD3D11 = useD3D11;
         xr.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         xr.renderWidth = 48;
         xr.renderHeight = 40;
@@ -92,11 +89,16 @@ int main(int argc, char**) {
                  "Create test commands");
         EyeTransfer transfer;
         transfer.setup(queue.Get(), xr);
-        transfer.setAntialiasing(false);
-        const float red[] = {1, 0, 0, 1};
-        commands->ClearRenderTargetView(handle, red, 0, nullptr);
-        transfer.capture(0, commands.Get(), source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-        transfer.capture(1, commands.Get(), source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transfer.setAntialiasing(antialiasing);
+        const float colours[2][4] = {{.5f, 0, 0, 1}, {0, 0, .25f, 1}};
+        for (unsigned i = 0; i < 2; ++i) {
+            commands->ClearRenderTargetView(handle, colours[i], 0, nullptr);
+            transfer.capture(i, commands.Get(), source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            // The first temporal frame needs a depth sample but has no previous history.
+            if (antialiasing)
+                transfer.captureDepth(i, commands.Get(), source.Get(),
+                                      D3D12_RESOURCE_STATE_RENDER_TARGET);
+        }
         check_hr(commands->Close(), "Close clear commands");
         ID3D12CommandList* lists[] = {commands.Get()};
         queue->ExecuteCommandLists(1, lists);
@@ -197,19 +199,30 @@ int main(int argc, char**) {
             }
             std::printf("Eye %u: %ux%u pixel %u,%u,%u,%u\n", i, eye.width, eye.height, pixel[0],
                         pixel[1], pixel[2], pixel[3]);
-            if (pixel[0] < 250 || pixel[1] > 2 || pixel[2] > 2 || pixel[3] < 250)
-                throw std::runtime_error("Eye transfer pixel mismatch");
+            for (unsigned c = 0; c < 4; ++c)
+                if (std::abs(pixel[c] - colours[i][c] * 255.f) > 2)
+                    throw std::runtime_error("Eye transfer pixel mismatch");
             std::printf("Eye %u notification: pixel %u,%u,%u,%u\n", i, hudPixel[0], hudPixel[1],
                         hudPixel[2], hudPixel[3]);
             if (hudPixel[1] < 10 || hudPixel[3] < 250)
                 throw std::runtime_error("Headset notification missing from eye image");
         }
         CloseHandle(event);
-        std::printf("PASS: asymmetric eye transfer and stereo notification via %s\n",
+        std::printf("PASS: asymmetric eye transfer and stereo notification (TAA %s) via %s\n",
+                    antialiasing ? "on" : "off",
                     xr.useD3D11 ? (xr.on12 ? "D3D11On12" : "D3D11 shared textures") : "D3D12");
         return 0;
     } catch (const std::exception& e) {
         std::printf("FAIL: %s\n", e.what());
         return 1;
     }
+}
+int main(int argc, char**) {
+    std::freopen("eye-transfer-test.log", "w", stdout);
+    _dup2(_fileno(stdout), _fileno(stderr));
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    const bool d3d11 = argc > 1;
+    if (testEyeTransfer(d3d11, false))
+        return 1;
+    return testEyeTransfer(d3d11, true);
 }
