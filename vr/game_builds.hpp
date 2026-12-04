@@ -15,7 +15,16 @@ struct GameHooks {
 };
 
 inline constexpr unsigned demoViewSize = 0x6d0, fullViewSize = 0x850;
-inline constexpr std::array<unsigned, 8> sdlSlots{28, 151, 294, 401, 608, 665, 825, 827};
+enum class SdlSlot : uint32_t {
+    AttachVirtualJoystick = 28,
+    DetachVirtualJoystick = 151,
+    GetError = 294,
+    GetKeyboardState = 401,
+    IsGamepad = 608,
+    OpenJoystick = 665,
+    SetJoystickVirtualAxis = 825,
+    SetJoystickVirtualButton = 827,
+};
 
 struct GameLayout {
     uint32_t viewSize, colorTarget, normalTarget, renderWidth;

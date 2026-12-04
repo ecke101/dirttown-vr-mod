@@ -21,6 +21,34 @@ inline constexpr CodeSignature submitCode{1016,
     "6302b877537a4cc7414367a3a4c8cdd6627c1c85e01c626dd1f82ca3c033639c",
     "s////Xz////S/3MIhrGiIEQIEM"};
 
+inline constexpr CodeSignature sdlInitCode{449,
+    "9dec1c2a452ed4ff8be9eaec98e87e8c3c1d382708d65f6bf9ac49357f675ec0",
+    "WHfD/FRrVDEDPQDCG/iDE"};
+
+inline constexpr CodeSignature sdlPopulateCode{19751,
+    "a471a7bb17cefc43a8c4c1d26f31de543fa4c9695ad5b20ee22cb4275bcbc43f",
+    "jDDIMDJDIMDJDIMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEM"
+    "DEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDE"
+    "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
+    "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMEHEHEHEHEHJ"};
+
 inline constexpr CodeSignature demoRenderCode{42715,
     "bdffd9aedb7e3f72efdf6fe50101b5ff0be36d8d3597d76e686bff65ece128cf",
     "S/////N/3EFXpEo/viK//QZEXIJ//EFUzENV/cHPPMM/Cg/F/2/W/z/////0//c////8//zpr//l////////Uuj/////"
@@ -66,40 +94,6 @@ inline constexpr CodeSignature demoPlay2Code{854,
 inline constexpr CodeSignature demoTargetsCode{653,
     "4317894c6b399fcba3ed033265d229fa8226b64d38a775a550c8f3fb297017b7",
     "/32Y/DXfX/k+pqDEG"};
-
-inline constexpr CodeSignature demoSdl28Code{78,
-    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
-    "LBCGBLJC"};
-
-inline constexpr CodeSignature demoSdl151Code{78,
-    "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
-    "KBCGBKLC"};
-
-inline constexpr CodeSignature demoSdl294Code{70,
-    "4623603f20206ea0778b31c36ccc0ae58c2f85b224c002d1cd5647a833764b02",
-    "HBCGBIIC"};
-
-inline constexpr CodeSignature demoSdl401Code{78,
-    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
-    "LBCGBLJC"};
-
-inline constexpr CodeSignature demoSdl608Code{78,
-    "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
-    "KBCGBKLC"};
-
-inline constexpr CodeSignature demoSdl665Code{78,
-    "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
-    "KBCGBKLC"};
-
-inline constexpr CodeSignature demoSdl825Code{94,
-    "a85850b676249d103aed909f229a7f191c27612597549a1bc52d45af1d77a9e5",
-    "NGCGBTKC"};
-
-inline constexpr CodeSignature demoSdl827Code{94,
-    "8267a2f714fd8ef7972bf783cd0538fecaa1e075a1aaef22caf853ad5ae1dd61",
-    "NGCGBTKC"};
-
-inline constexpr std::array demoSdlCode{demoSdl28Code, demoSdl151Code, demoSdl294Code, demoSdl401Code, demoSdl608Code, demoSdl665Code, demoSdl825Code, demoSdl827Code};
 
 inline constexpr CodeSignature fullRenderCode{61012,
     "6d63d03590ecbd879925007adb862cf80c453605b74fa71e987bedea7fed8800",
@@ -168,38 +162,87 @@ inline constexpr CodeSignature fullDozerLookupCode{1075,
     "8a4e29a4ff8c8a6582818e7232d2d2e12067dfa5e3183dd852a45c7bf2d45c3b",
     "//UH/////////////U"};
 
-inline constexpr CodeSignature fullSdl28Code{78,
+inline constexpr CodeSignature sdlAttachVirtualJoystickWrapper{78,
     "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
     "LBCGBLJC"};
 
-inline constexpr CodeSignature fullSdl151Code{78,
+inline constexpr CodeSignature sdlAttachVirtualJoystickImpl{200,
+    "e0672a54b6b8a3b233cdcce028d903073c8603e2837f290f2e4c2beb69e680f8",
+    "RBDBIBFCEFDJBTBHEDBGFE"};
+
+inline constexpr CodeSignature sdlDetachVirtualJoystickWrapper{78,
     "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
     "KBCGBKLC"};
 
-inline constexpr CodeSignature fullSdl294Code{70,
+inline constexpr CodeSignature sdlDetachVirtualJoystickImpl{200,
+    "32e4a68c9d200f4d6df70505d57b43d6fa9f01b5c27583368d334fda225a4728",
+    "QBDBIBECEFDJBVBHEDBGFE"};
+
+inline constexpr CodeSignature sdlGetErrorWrapper{70,
     "4623603f20206ea0778b31c36ccc0ae58c2f85b224c002d1cd5647a833764b02",
     "HBCGBIIC"};
 
-inline constexpr CodeSignature fullSdl401Code{78,
+inline constexpr CodeSignature sdlGetErrorImpl{92,
+    "6d509eaa1dcb9186d287c5853acb53dfa10068d3238cd02fee4d5a16d10fdf93",
+    "HeDf"};
+
+inline constexpr CodeSignature sdlGetKeyboardStateWrapper{78,
     "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
     "LBCGBLJC"};
 
-inline constexpr CodeSignature fullSdl608Code{78,
+inline constexpr CodeSignature sdlGetKeyboardStateImpl{19,
+    "25ef12765310bcefe2c61ad477725922186ff1b299c61fd9985646bb54b36a15",
+    "O"};
+
+inline constexpr CodeSignature sdlIsGamepadWrapper{78,
     "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
     "KBCGBKLC"};
 
-inline constexpr CodeSignature fullSdl665Code{78,
+inline constexpr CodeSignature sdlIsGamepadImpl{212,
+    "3779bcb58869a67058180adaa3df90e19ec203be36bbee03d0913debc2a881b9",
+    "JDNMDcBaUDVDJ"};
+
+inline constexpr CodeSignature sdlOpenJoystickWrapper{78,
     "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
     "KBCGBKLC"};
 
-inline constexpr CodeSignature fullSdl825Code{94,
+inline constexpr CodeSignature sdlOpenJoystickImpl{3053,
+    "7be39f98718f3f5a311384c44009faf42812647daf427201c9882079365b40e2",
+    "bBDBIBCM4qFDNBrBCFDNDSbRDzSlRRR/eHCQ/////hHcVNVBkE1/lS/HBSBLdVBSL/SLt/EGBDNUdE/MUBLEDBGFEIL/"
+    "KJeBS/SL3IIEoPn/HBLEDBGFGRE+igOIMMEPGU"};
+
+inline constexpr CodeSignature sdlSetJoystickVirtualAxisWrapper{94,
     "a85850b676249d103aed909f229a7f191c27612597549a1bc52d45af1d77a9e5",
     "NGCGBTKC"};
 
-inline constexpr CodeSignature fullSdl827Code{94,
+inline constexpr CodeSignature sdlSetJoystickVirtualAxisImpl{477,
+    "78db6d110afd4222d91faa23bd98f06ed75ef72c08099eb6ab8c8ebdcb898090",
+    "QJDBIBCJcEFDNBaHDBCFDJBXDVBPBLEDBGFERGDBGFE"};
+
+inline constexpr CodeSignature sdlSetJoystickVirtualButtonWrapper{94,
     "8267a2f714fd8ef7972bf783cd0538fecaa1e075a1aaef22caf853ad5ae1dd61",
     "NGCGBTKC"};
 
-inline constexpr std::array fullSdlCode{fullSdl28Code, fullSdl151Code, fullSdl294Code, fullSdl401Code, fullSdl608Code, fullSdl665Code, fullSdl825Code, fullSdl827Code};
+inline constexpr CodeSignature sdlSetJoystickVirtualButtonImpl{477,
+    "c1145b8388f9d3ae5d1a45661cc6857244979b535d8dc668f0a19adda7cc41a7",
+    "QJDBIBCJcEFDNBaHDBCFDJBXDVBPBLEDBGFERGDBGFE"};
+
+inline constexpr SdlApiSignature sdlApis[]{
+    {"SDL_AttachVirtualJoystick", SdlSlot::AttachVirtualJoystick, 0x34, 0x41, 0x21f, 0x236, true,
+     sdlAttachVirtualJoystickWrapper, sdlAttachVirtualJoystickImpl},
+    {"SDL_DetachVirtualJoystick", SdlSlot::DetachVirtualJoystick, 0x32, 0x41, 0x8d8, 0x999, false,
+     sdlDetachVirtualJoystickWrapper, sdlDetachVirtualJoystickImpl},
+    {"SDL_GetError", SdlSlot::GetError, 0x2d, 0x39, 0x123a, 0x1251, true,
+     sdlGetErrorWrapper, sdlGetErrorImpl},
+    {"SDL_GetKeyboardState", SdlSlot::GetKeyboardState, 0x34, 0x41, 0x17fb, 0x18bc, false,
+     sdlGetKeyboardStateWrapper, sdlGetKeyboardStateImpl},
+    {"SDL_IsGamepad", SdlSlot::IsGamepad, 0x32, 0x41, 0x253d, 0x2554, true,
+     sdlIsGamepadWrapper, sdlIsGamepadImpl},
+    {"SDL_OpenJoystick", SdlSlot::OpenJoystick, 0x32, 0x41, 0x27f7, 0x28b8, false,
+     sdlOpenJoystickWrapper, sdlOpenJoystickImpl},
+    {"SDL_SetJoystickVirtualAxis", SdlSlot::SetJoystickVirtualAxis, 0x43, 0x51, 0x31a7, 0x3268, false,
+     sdlSetJoystickVirtualAxisWrapper, sdlSetJoystickVirtualAxisImpl},
+    {"SDL_SetJoystickVirtualButton", SdlSlot::SetJoystickVirtualButton, 0x43, 0x51, 0x31c6, 0x3287, false,
+     sdlSetJoystickVirtualButtonWrapper, sdlSetJoystickVirtualButtonImpl}};
 
 } // namespace dtvr

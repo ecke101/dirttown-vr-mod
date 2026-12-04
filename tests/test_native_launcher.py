@@ -1,4 +1,5 @@
 """Exercise the shipped binary and cache without Python on its PATH."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -96,3 +97,32 @@ class NativeLauncherTests(unittest.TestCase):
         game=self.root/'Game';game.mkdir();exe=game/'dirttown.exe';exe.write_bytes(b'unknown game')
         result=self.call('launch','--game',str(game),success=False)
         self.assertIn('Unsupported game executable',result['error']);self.assertEqual(exe.read_bytes(),b'unknown game')
+
+    @unittest.skipUnless(os.environ.get('DTVR_TEST_FULL_EXE'), 'requires the reference full game')
+    def test_sdl_slot_identity(self):
+        from pefile import PE
+
+        reference = Path(os.environ['DTVR_TEST_FULL_EXE']).read_bytes()
+        self.assertEqual(hashlib.sha256(reference).hexdigest(),
+                         '2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee')
+        pe = PE(data=reference, fast_load=True)
+        self.addCleanup(pe.close)
+        game = self.root / 'Game'
+        game.mkdir()
+        table = 0x1ae4f60
+        # The first pairs are equal-fingerprint wrappers. The last pair are
+        # implementation pointers used by the built-in SDL table initializer.
+        cases = [
+            (table + 151 * 8, table + 608 * 8, 'Unexpected SDL_DetachVirtualJoystick target'),
+            (table + 608 * 8, table + 665 * 8, 'Unexpected SDL_IsGamepad target'),
+            (table + 28 * 8, table + 401 * 8, 'Unexpected SDL_AttachVirtualJoystick target'),
+            (0x1c2e5d8, 0x1c2eee8, 'Changed SDL_AttachVirtualJoystick'),
+        ]
+        for first, second, error in cases:
+            with self.subTest(error=error):
+                a, b = (pe.get_offset_from_rva(rva) for rva in (first, second))
+                image = bytearray(reference)
+                image[a:a+8], image[b:b+8] = image[b:b+8], image[a:a+8]
+                (game / 'dirttown.exe').write_bytes(image)
+                result = self.call('hook-test', '--game', str(game), success=False)
+                self.assertIn(error, result['error'])

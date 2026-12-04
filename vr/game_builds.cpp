@@ -12,6 +12,13 @@ struct CodeSignature {
     uint32_t size;
     std::string_view digest, mask;
 };
+struct SdlApiSignature {
+    const char* name;
+    SdlSlot slot;
+    uint32_t dispatchOperand, initOperand, sourceOperand, storeOperand;
+    bool indirectSource;
+    CodeSignature wrapper, implementation;
+};
 } // namespace dtvr
 #include "game_signatures.inc"
 
@@ -101,6 +108,13 @@ class GameImage {
         return {};
     }
 
+    uint32_t pointerRva(uint32_t rva) const {
+        const auto address = read<uint64_t>(region(rva, 8, readable), 0);
+        if (address < base || address - base > UINT32_MAX)
+            throw std::runtime_error("Invalid SDL function pointer");
+        return static_cast<uint32_t>(address - base);
+    }
+
     uint32_t functionSize(uint32_t rva) const {
         const auto found = std::lower_bound(functions.begin(), functions.end(), rva,
                                             [](auto function, auto value) {
@@ -162,42 +176,39 @@ void checkFunction(const GameImage& image, uint32_t rva, const CodeSignature& co
         throw std::runtime_error(std::string("Changed ") + name);
 }
 
-void resolveSdl(const GameImage& image, const std::array<CodeSignature, sdlSlots.size()>& code,
-                GameBuild& build) {
-    uint32_t table = 0;
-    for (const auto& function : image.functions) {
-        if (function.size != code[0].size || !matches(image, function.rva, code[0]))
-            continue;
-        // The initialization tail jumps through its own dynapi slot. Several
-        // SDL wrappers have the same shape, so check the other API slots too.
-        const auto attachSlot = image.relative(function.rva + 0x34);
-        if (attachSlot < sdlSlots[0] * 8)
-            continue;
-        const auto candidate = attachSlot - sdlSlots[0] * 8;
-        const auto slots = image.region(candidate, (sdlSlots.back() + 1) * 8, readable | writable);
-        if (slots.empty() || candidate % 8)
-            continue;
-        bool valid = read<uint64_t>(slots, sdlSlots[0] * 8) == image.base + function.rva;
-        for (size_t i = 1; valid && i < sdlSlots.size(); ++i) {
-            const auto address = read<uint64_t>(slots, sdlSlots[i] * 8);
-            valid = address >= image.base && address - image.base <= UINT32_MAX &&
-                    matches(image, static_cast<uint32_t>(address - image.base), code[i]);
-        }
-        if (!valid)
-            continue;
-        if (table)
-            throw std::runtime_error("Ambiguous SDL API table");
-        table = candidate;
+void resolveSdl(const GameImage& image, GameBuild& build) {
+    const auto init = findFunction(image, sdlInitCode, "SDL dynamic API initialization");
+    const auto table = image.relative(init + 0x106);
+    checkTarget(image, init + 0xa8, table, "SDL API table");
+    const auto populate = image.relative(init + 0x119);
+    checkFunction(image, populate, sdlPopulateCode, "SDL built-in API table writer");
+    constexpr auto tableBytes = (static_cast<uint32_t>(SdlSlot::SetJoystickVirtualButton) + 1) * 8;
+    if (table % 8 || image.region(table, tableBytes, readable | writable).empty())
+        throw std::runtime_error("Invalid SDL API table");
+
+    for (const auto& api : sdlApis) {
+        const auto slot = static_cast<uint32_t>(api.slot);
+        const auto entry = table + slot * 8;
+        const auto wrapper = image.pointerRva(entry);
+        checkFunction(image, wrapper, api.wrapper, api.name);
+        checkTarget(image, wrapper + api.dispatchOperand, entry, api.name);
+        checkTarget(image, wrapper + api.initOperand, init, api.name);
+
+        // The built-in initializer writes pairs of pointers. Verify the pair's
+        // destination and the actual implementation supplied for this lane.
+        checkTarget(image, populate + api.storeOperand, table + (slot & ~1u) * 8, api.name);
+        const auto source = image.relative(populate + api.sourceOperand);
+        const auto implementation = api.indirectSource ? image.pointerRva(source) : source;
+        checkFunction(image, implementation, api.implementation, api.name);
     }
-    if (!table)
-        throw std::runtime_error("Missing or changed SDL API table");
     uint32_t keyboard = 0;
     for (const auto& function : image.functions) {
         if (function.size != 7)
             continue;
         const auto thunk = image.region(function.rva, function.size, executable);
         if (thunk.substr(0, 3) != "\x48\xff\x25" ||
-            image.relative(function.rva + 3) != table + sdlSlots[3] * 8)
+            image.relative(function.rva + 3) !=
+                table + static_cast<uint32_t>(SdlSlot::GetKeyboardState) * 8)
             continue;
         if (keyboard)
             throw std::runtime_error("Ambiguous SDL keyboard thunk");
@@ -278,7 +289,7 @@ GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
     }
 
     checkBindings(image, hooks.analog, full);
-    resolveSdl(image, full ? fullSdlCode : demoSdlCode, build);
+    resolveSdl(image, build);
     return build;
 }
 } // namespace

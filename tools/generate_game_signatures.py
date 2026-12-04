@@ -17,7 +17,7 @@ DEMO = {
     "projection": 0x6256E0, "resize": 0x6264F0, "submit": 0xE8E540,
     "analog": 0x299D80, "onFoot": 0x939CF0, "findLoader": 0x939430,
     "findDozer": 0x939810, "play1": 0x244CD0, "play2": 0x2E9E90,
-    "targets": 0x626260,
+    "targets": 0x626260, "sdlInit": 0xD206F0, "sdlPopulate": 0xD1B9C0,
 }
 FULL = {
     "render": 0xBDDBC0, "vertex": 0x1376460, "fragment": 0x1376520,
@@ -26,9 +26,23 @@ FULL = {
     "findDozer": 0xC4C2A0, "play1": 0x7655A0, "play2": 0x7FFE00,
     "targets": 0xBA5550, "view": 0xBC3C50, "walkerLookup": 0xC38E40,
     "loaderLookup": 0xC37CB0, "dozerLookup": 0xC36330,
+    "sdlInit": 0x13400F0, "sdlPopulate": 0x133B3C0,
 }
 
-SDL_SLOTS = (28, 151, 294, 401, 608, 665, 825, 827)
+# Each row describes a verified SDL API slot. The first two operands belong
+# to its wrapper (dispatch and initialization). The last two belong to the
+# built-in table writer (implementation source and paired destination store).
+# MOVQ loads a relocated pointer, while LEA takes the implementation directly.
+SDL_APIS = (
+    ("AttachVirtualJoystick", 28, 0x34, 0x41, 0x21f, 0x236, True),
+    ("DetachVirtualJoystick", 151, 0x32, 0x41, 0x8d8, 0x999, False),
+    ("GetError", 294, 0x2d, 0x39, 0x123a, 0x1251, True),
+    ("GetKeyboardState", 401, 0x34, 0x41, 0x17fb, 0x18bc, False),
+    ("IsGamepad", 608, 0x32, 0x41, 0x253d, 0x2554, True),
+    ("OpenJoystick", 665, 0x32, 0x41, 0x27f7, 0x28b8, False),
+    ("SetJoystickVirtualAxis", 825, 0x43, 0x51, 0x31a7, 0x3268, False),
+    ("SetJoystickVirtualButton", 827, 0x43, 0x51, 0x31c6, 0x3287, False),
+)
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 
@@ -47,8 +61,12 @@ class Image:
             for entry in self.pe.DIRECTORY_ENTRY_EXCEPTION
         }
 
-    def sdl_wrapper(self, table, slot):
-        pointer, = struct.unpack("<Q", self.pe.get_data(table + slot * 8, 8))
+    def relative(self, operand):
+        displacement, = struct.unpack("<i", self.pe.get_data(operand, 4))
+        return operand + 4 + displacement
+
+    def pointer(self, rva):
+        pointer, = struct.unpack("<Q", self.pe.get_data(rva, 8))
         return pointer - self.base
 
     def fingerprint(self, start):
@@ -116,19 +134,41 @@ namespace dtvr {""")
     for name in demo_code:
         if name in common:
             emit_signature(name + "Code", demo_code[name])
-    for edition, image, code, table in (
-        ("demo", demo, demo_code, 0x1470280),
-        ("full", full, full_code, 0x1AE4F60),
-    ):
+    for edition, code in (("demo", demo_code), ("full", full_code)):
         for name, signature in code.items():
             if name not in common:
                 emit_signature(edition + name[0].upper() + name[1:] + "Code", signature)
-        names = []
-        for slot in SDL_SLOTS:
-            name = f"{edition}Sdl{slot}Code"
-            names.append(name)
-            emit_signature(name, image.fingerprint(image.sdl_wrapper(table, slot)))
-        print(f"inline constexpr std::array {edition}SdlCode{{{', '.join(names)}}};\n")
+
+    # Both editions share the same SDL code, including its table writer.
+    if not {"sdlInit", "sdlPopulate"} <= common:
+        raise ValueError("SDL table initialization differs between the reference builds")
+    rows = []
+    identities = set()
+    for name, slot, dispatch, initialize, source, store, indirect in SDL_APIS:
+        profiles = []
+        for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60)):
+            init, populate = routines["sdlInit"], routines["sdlPopulate"]
+            wrapper = image.pointer(table + slot * 8)
+            if (image.relative(init + 0x106) != table or image.relative(init + 0xa8) != table
+                    or image.relative(init + 0x119) != populate
+                    or image.relative(wrapper + dispatch) != table + slot * 8
+                    or image.relative(wrapper + initialize) != init
+                    or image.relative(populate + store) != table + (slot & ~1) * 8):
+                raise ValueError(f"Unexpected SDL table wiring for {name}")
+            target = image.relative(populate + source)
+            implementation = image.pointer(target) if indirect else target
+            profiles.append((image.fingerprint(wrapper), image.fingerprint(implementation)))
+        wrapper_code, implementation_code = profiles[0]
+        if profiles[0] != profiles[1] or implementation_code in identities:
+            raise ValueError(f"SDL implementation identity is ambiguous for {name}")
+        identities.add(implementation_code)
+        emit_signature(f"sdl{name}Wrapper", wrapper_code)
+        emit_signature(f"sdl{name}Impl", implementation_code)
+        rows.append(f'    {{"SDL_{name}", SdlSlot::{name}, {dispatch:#x}, {initialize:#x}, '
+                    f'{source:#x}, {store:#x}, {str(indirect).lower()},\n'
+                    f'     sdl{name}Wrapper, sdl{name}Impl}}')
+    print("inline constexpr SdlApiSignature sdlApis[]{")
+    print(",\n".join(rows) + "};\n")
     print("} // namespace dtvr")
 
 

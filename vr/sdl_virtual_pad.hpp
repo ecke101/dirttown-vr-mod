@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include "controller_mapping.hpp"
+#include "game_builds.hpp"
 
 namespace dtvr {
 // SDL3 public virtual-joystick ABI. The unused optional callback pointers are
@@ -30,8 +31,8 @@ class SdlVirtualPad {
     void* joystick = nullptr;
     bool (*setAxis)(void*, int, int16_t) = nullptr;
     bool (*setButton)(void*, int, bool) = nullptr;
-    template <class T> static T api(uintptr_t table, size_t slot) {
-        return *reinterpret_cast<T*>(table + slot * 8);
+    template <class T> static T api(uintptr_t table, SdlSlot slot) {
+        return *reinterpret_cast<T*>(table + static_cast<uint32_t>(slot) * 8);
     }
     static void update(void* data) {
         static_cast<SdlVirtualPad*>(data)->apply();
@@ -51,13 +52,14 @@ class SdlVirtualPad {
     void setup(uintptr_t table) {
         if (id)
             return;
-        auto attach = api<uint32_t (*)(const VirtualJoystickDesc*)>(table, 28);
-        auto detach = api<bool (*)(uint32_t)>(table, 151);
-        auto isGamepad = api<bool (*)(uint32_t)>(table, 608);
-        auto open = api<void* (*)(uint32_t)>(table, 665);
-        auto error = api<const char* (*)()>(table, 294);
-        setAxis = api<bool (*)(void*, int, int16_t)>(table, 825);
-        setButton = api<bool (*)(void*, int, bool)>(table, 827);
+        auto attach =
+            api<uint32_t (*)(const VirtualJoystickDesc*)>(table, SdlSlot::AttachVirtualJoystick);
+        auto detach = api<bool (*)(uint32_t)>(table, SdlSlot::DetachVirtualJoystick);
+        auto isGamepad = api<bool (*)(uint32_t)>(table, SdlSlot::IsGamepad);
+        auto open = api<void* (*)(uint32_t)>(table, SdlSlot::OpenJoystick);
+        auto error = api<const char* (*)()>(table, SdlSlot::GetError);
+        setAxis = api<bool (*)(void*, int, int16_t)>(table, SdlSlot::SetJoystickVirtualAxis);
+        setButton = api<bool (*)(void*, int, bool)>(table, SdlSlot::SetJoystickVirtualButton);
         VirtualJoystickDesc desc{};
         desc.version = sizeof(desc);
         desc.type = 1;
