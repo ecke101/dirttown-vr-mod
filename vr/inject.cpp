@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <MinHook.h>
 #include <atomic>
 #include <cstdint>
@@ -14,9 +15,6 @@
 #include <mutex>
 #include <string>
 #include <memory>
-#include <filesystem>
-#include <fstream>
-#include <picosha2.h>
 #include <io.h>
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -31,10 +29,10 @@
 #include "xr_input.hpp"
 #include "sdl_virtual_pad.hpp"
 
-// The launcher and DLL independently select an exact, supported executable.
+// Resolve the loaded executable before creating any trampolines.
 namespace {
 uintptr_t base;
-const dtvr::GameBuild* gameBuild = nullptr;
+dtvr::GameBuild gameBuild{};
 std::wstring outputDirectory, binaryDirectory, controlsFile;
 FILE* logFile;
 std::mutex logMutex;
@@ -125,34 +123,38 @@ struct ControlContext {
 };
 ControlContext controlContext(void* world) {
     ControlContext context;
-    // Same checked entity lookup used by the native dozer grade-hold action.
-    const uint64_t entity = at<uint64_t>(world, 0xeaa0);
-    if ((entity & 0xffffffff80000000ULL) != 0x200000000ULL)
+    const auto& layout = gameBuild.layout;
+    // The full game's two fields start on a four-byte boundary.
+    const auto index = at<int32_t>(world, layout.playerEntity);
+    if (index < 0 || at<uint32_t>(world, layout.playerEntity + 4) != 2)
         return context;
-    auto* begin = at<void**>(world, 0xe8c0);
-    auto* end = at<void**>(world, 0xe8c8);
-    const uint32_t index = (uint32_t)entity;
+    auto* begin = at<void**>(world, layout.machines);
+    auto* end = at<void**>(world, layout.machines + 8);
     const uintptr_t first = (uintptr_t)begin, last = (uintptr_t)end;
-    if (!first || last < first || index >= (last - first) / sizeof(void*))
+    if (!first || last < first || static_cast<uint32_t>(index) >= (last - first) / sizeof(void*))
         return context;
     void* machine = begin[index];
     if (!machine)
         return context;
-    // Walking avatars also live in the machine array. The native on-foot
-    // predicate searches the walker collection at World+0xc7a8.
-    auto onFoot = reinterpret_cast<bool (*)(void*)>(base + gameBuild->onFoot);
+    // Walking avatars also live in the machine array.
+    auto onFoot = reinterpret_cast<bool (*)(void*)>(base + gameBuild.onFoot);
     context.seated = !onFoot(world);
-    auto findLoader = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild->findLoader);
-    if (at<void*>(world, 0xc618) && at<void*>(world, 0xc620))
+    auto findLoader = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild.findLoader);
+    if (at<void*>(world, layout.loaderCollection) &&
+        at<void*>(world, layout.secondLoaderCollection))
         context.loader = findLoader(world, machine) != nullptr;
-    // Native read-only search of the dozer collection, not a guessed type tag.
-    if (!at<void*>(world, 0xc748))
+    if (!at<void*>(world, layout.dozerCollection))
         return context;
-    auto findDozer = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild->findDozer);
+    auto findDozer = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild.findDozer);
     if (void* dozer = findDozer(world, machine)) {
         context.dozer = true;
-        context.gradeHold = at<uint8_t>(dozer, 0xe10) != 0;
-        context.tiltLocked = at<uint8_t>(dozer, 0xe19) != 0;
+        if (gameBuild.edition == dtvr::GameEdition::full) {
+            context.gradeHold = at<uint8_t>(machine, 0x5bc) != 0;
+            context.tiltLocked = at<uint8_t>(machine, 0x5cc) != 0;
+        } else {
+            context.gradeHold = at<uint8_t>(dozer, 0xe10) != 0;
+            context.tiltLocked = at<uint8_t>(dozer, 0xe19) != 0;
+        }
     }
     return context;
 }
@@ -203,10 +205,11 @@ void updateControllers(bool active, void* world) {
     }
 }
 const void* adjustView(uint32_t slot, const void* data, uint32_t length,
-                       std::array<unsigned char, 1744>& copy) {
-    if (!eyeActive || slot != 0 || length != 1744)
+                       std::array<unsigned char, dtvr::fullViewSize>& copy) {
+    if (!eyeActive || slot != 0 || length != gameBuild.layout.viewSize)
         return data;
-    const void* adjusted = dtvr::patchEyeView(matrices, slot, data, length, copy);
+    const void* adjusted =
+        dtvr::patchEyeView(matrices, slot, data, length, gameBuild.layout.viewSize, copy);
     if (adjusted == data)
         ++auxiliaryViews;
     else
@@ -214,11 +217,11 @@ const void* adjustView(uint32_t slot, const void* data, uint32_t length,
     return adjusted;
 }
 void vertexHook(void* cmd, uint32_t slot, const void* data, uint32_t length) {
-    std::array<unsigned char, 1744> copy;
+    std::array<unsigned char, dtvr::fullViewSize> copy;
     vertexOriginal(cmd, slot, adjustView(slot, data, length, copy), length);
 }
 void fragmentHook(void* cmd, uint32_t slot, const void* data, uint32_t length) {
-    std::array<unsigned char, 1744> copy;
+    std::array<unsigned char, dtvr::fullViewSize> copy;
     fragmentOriginal(cmd, slot, adjustView(slot, data, length, copy), length);
 }
 void* projectionHook(void* out, const void* camera, float aspect, float farZ) {
@@ -298,7 +301,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
             try {
                 controllers = std::make_unique<XrInput>();
                 controllers->setup(*xr, controlsFile.c_str());
-                virtualPad.setup(base + gameBuild->sdlApiTable);
+                virtualPad.setup(base + gameBuild.sdlApiTable);
             } catch (const std::exception& e) {
                 controllers.reset();
                 virtualPad.neutral();
@@ -332,7 +335,9 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     updateControllers(enabled && draw, world);
     if (xr->quit)
         throw std::runtime_error("Headset session ended; reconnecting");
-    const uint64_t entity = at<uint64_t>(world, 0xeaa0);
+    const auto& layout = gameBuild.layout;
+    uint64_t entity;
+    std::memcpy(&entity, static_cast<const char*>(world) + layout.playerEntity, sizeof(entity));
     if (anchorWorld != world || anchorEntity != entity) {
         xr->trackingOrigin.reset();
         anchorWorld = world;
@@ -353,8 +358,8 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         log("Recentered headset at game camera: tracking origin=(%.3f %.3f %.3f)",
             origin.pose.position.x, origin.pose.position.y, origin.pose.position.z);
     }
-    if (vrRenderer != renderer || at<uint32_t>(renderer, 0x108) != xr->renderWidth ||
-        at<uint32_t>(renderer, 0x10c) != xr->renderHeight) {
+    if (vrRenderer != renderer || at<uint32_t>(renderer, layout.renderWidth) != xr->renderWidth ||
+        at<uint32_t>(renderer, layout.renderWidth + 4) != xr->renderHeight) {
         vrRenderer = renderer;
         resizeOriginal(renderer, xr->renderWidth, xr->renderHeight, 1);
     }
@@ -363,7 +368,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     const auto& source = *static_cast<const GameCamera*>(camera);
     const auto gameRotation = gameOrientation(source.yaw, source.pitch);
     for (unsigned i = 0; i < 2; ++i) {
-        GameCamera eyeCamera = source;
+        alignas(32) GameCamera eyeCamera = source;
         const auto scaled = scaledEyePose(xr->views[i].pose, xr->head.pose, hotkeys.eyeDistance());
         const auto eye = relativeEyePose(gameRotation, anchor, scaled);
         eyeCamera.position[0] += eye.position.x;
@@ -399,32 +404,33 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         eyeActive = false;
         activeEyeCamera = nullptr;
         if (xr->frameCount < 4 || xr->frameCount % 300 == 1) {
-            auto* first = at<unsigned char*>(renderer, 0x8e8);
-            auto* end = at<unsigned char*>(renderer, 0x8f0);
-            const size_t mirrors =
-                (reinterpret_cast<uintptr_t>(end) - reinterpret_cast<uintptr_t>(first)) / 0x150;
-            log("VR View routing: eye=%u primary=%u auxiliary-preserved=%u mirrors=%zu position=(%.5f %.5f %.5f) tracking-offset=(%.3f %.3f %.3f)",
-                i, primaryViews, auxiliaryViews, mirrors, eyeCamera.position[0],
-                eyeCamera.position[1], eyeCamera.position[2], eye.position.x, eye.position.y,
-                eye.position.z);
+            log("VR View routing: eye=%u primary=%u auxiliary-preserved=%u position=(%.5f %.5f %.5f) tracking-offset=(%.3f %.3f %.3f)",
+                i, primaryViews, auxiliaryViews, eyeCamera.position[0], eyeCamera.position[1],
+                eyeCamera.position[2], eye.position.x, eye.position.y, eye.position.z);
         }
-        void* container = at<void*>(renderer, 0x100);
-
-        void* texture = at<void*>(container, 0x28);
-        auto* resource = at<ID3D12Resource*>(texture, 0x20);
+        void* container = at<void*>(renderer, layout.colorTarget);
+        void* texture = container ? at<void*>(container, 0x28) : nullptr;
+        auto* resource = texture ? at<ID3D12Resource*>(texture, 0x20) : nullptr;
         auto* list = at<ID3D12GraphicsCommandList*>(cmd, 0x120);
+        if (!resource || !list)
+            throw std::runtime_error("Missing native color target or command list");
         const auto usage = at<uint32_t>(container, 8);
         const auto shaderResourceState =
             static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                                                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         auto state = (usage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
         transfer->capture(i, list, resource, state);
-        void* normalContainer = at<void*>(renderer, 0x9f0);
-        auto* normals = at<ID3D12Resource*>(at<void*>(normalContainer, 0x28), 0x20);
-        const auto normalUsage = at<uint32_t>(normalContainer, 8);
-        auto normalState =
-            (normalUsage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
-        transfer->captureDepth(i, list, normals, normalState);
+        if (antialiasing) {
+            void* normalContainer = at<void*>(renderer, layout.normalTarget);
+            void* normalTexture = normalContainer ? at<void*>(normalContainer, 0x28) : nullptr;
+            auto* normals = normalTexture ? at<ID3D12Resource*>(normalTexture, 0x20) : nullptr;
+            if (!normals)
+                throw std::runtime_error("Missing native normal/depth target");
+            const auto normalUsage = at<uint32_t>(normalContainer, 8);
+            auto normalState =
+                (normalUsage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
+            transfer->captureDepth(i, list, normals, normalState);
+        }
     }
     pendingCommand.store(cmd);
 }
@@ -433,8 +439,7 @@ void renderHook(void* renderer, void* cmd, void* world, const void* camera, floa
     sceneNumber = ++scenes;
     const uintptr_t caller = reinterpret_cast<uintptr_t>(DT_CALLER) - base;
     // Play-mode view, excluding the animated main menu/site browser cameras.
-    if (vrRequested &&
-        (caller == gameBuild->playCallers[0] || caller == gameBuild->playCallers[1])) {
+    if (vrRequested && (caller == gameBuild.playCallers[0] || caller == gameBuild.playCallers[1])) {
         try {
             renderStereo(renderer, cmd, world, camera, time, extra);
         } catch (const std::exception& e) {
@@ -511,28 +516,22 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
         resolutionScale = scale;
     }
     log("Per-eye resolution scale: %.3f of recommended width/height", resolutionScale);
-    auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
-    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-    const DWORD executableLength = GetModuleFileNameW(nullptr, filename, 32768);
-    if (!executableLength || executableLength >= 32768) {
-        log("Cannot locate the game executable. Hooks not installed.");
+    MODULEINFO game{};
+    if (!GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(nullptr), &game,
+                              sizeof(game))) {
+        log("Cannot read the loaded game module.");
         return 1;
     }
-    std::ifstream executable(std::filesystem::path(filename), std::ios::binary);
-    if (!executable) {
-        log("Cannot read the game executable. Hooks not installed.");
+    try {
+        gameBuild =
+            dtvr::resolveGame({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage}, base);
+    } catch (const std::exception& e) {
+        log("Unsupported executable: %s. Hooks not installed.", e.what());
         return 1;
     }
-    const auto digest = picosha2::hash256_hex_string(std::istreambuf_iterator<char>(executable),
-                                                     std::istreambuf_iterator<char>());
-    gameBuild = dtvr::findGameBuild(digest);
-    if (executable.bad() || !gameBuild ||
-        !gameBuild->matchesImage(nt->OptionalHeader.SizeOfImage, nt->FileHeader.TimeDateStamp)) {
-        log("Unsupported executable: SHA256=%s image=%lx timestamp=%lx. Hooks not installed.",
-            digest.c_str(), nt->OptionalHeader.SizeOfImage, nt->FileHeader.TimeDateStamp);
-        return 1;
-    }
-    log("Dirt Town Demo Steam build %u verified; SHA256=%s", gameBuild->steamBuild, digest.c_str());
+    log("%s signatures verified; play callers=%x/%x, SDL API=%x",
+        gameBuild.edition == dtvr::GameEdition::full ? "Dirt Town" : "Dirt Town Demo",
+        gameBuild.playCallers[0], gameBuild.playCallers[1], gameBuild.sdlApiTable);
     if (MH_Initialize() != MH_OK)
         return 1;
     try {
@@ -548,7 +547,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     antialiasing = std::strcmp(setting, "1") == 0;
     debugInput = GetEnvironmentVariableA("DIRTTOWN_VR_DEBUG_INPUT", setting, sizeof(setting)) > 0 &&
                  std::strcmp(setting, "1") == 0;
-    const auto& hooks = gameBuild->hooks;
+    const auto& hooks = gameBuild.hooks;
     bool ok = install(hooks.render, reinterpret_cast<void*>(renderHook),
                       reinterpret_cast<void**>(&renderOriginal));
     ok = install(hooks.vertex, reinterpret_cast<void*>(vertexHook),

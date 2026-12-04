@@ -67,14 +67,21 @@ From the extracted folder::
     dirttown-vr launch
     dirttown-vr --resolution-scale 0.5 --no-controllers launch
     dirttown-vr --runtime /path/to/runtime.json launch
+    dirttown-vr hook-test --game "/path/to/Dirt Town"
     dirttown-vr probe
     dirttown-vr gpu-test
 
 Use ``./dirttown-vr`` on Linux or ``dirttown-vr.exe`` on Windows. ``--game``
 selects the game directory; ``--proton`` selects a Linux Proton executable.
 ``--graphics d3d12`` or ``d3d11`` selects a graphics path. **Open logs** opens
-the log folder. **Test headset** displays a tracked cube; it does not load
-the game. **Licences** opens the bundled dependency notices.
+the log folder. **Test headset** displays a tracked cube. **Licences** opens
+the bundled dependency notices.
+
+``hook-test`` verifies the detected addresses and installs the hooks with the
+game's main thread suspended. It exits before game logic or an OpenXR session
+starts. See ``inject.log`` for the detected hook offsets and installer results.
+New installations prefer the full game if Steam has both editions. The
+launcher uses the Steam app ID and Proton prefix for the edition it detects.
 
 Settings and logs
 -----------------
@@ -104,3 +111,7 @@ development builds. Optional packaging is manual with
 ``python tools/package.py --platform windows`` or ``--platform linux``;
 CI builds, tests and uploads packages for both platforms. Hardware VR checks
 must run on the target system.
+
+``tools/generate_game_signatures.py`` regenerates the checked-in fingerprints
+from the two reference executables named in its help. It uses Capstone 5.0.7
+and pefile 2024.8.26. Building or running the launcher uses the checked-in data.

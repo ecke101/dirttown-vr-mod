@@ -49,7 +49,8 @@ struct GuiModel {
         if (command == "runtime")
             status = "Detecting your headset...";
         else if (command == "launch")
-            status = "Starting Dirt Town. Load a site on your monitor to enter VR.";
+            status = "Dirt Town can take a minute to open. "
+                     "Load a site from the menu on your monitor to enter VR.";
         else
             status = "Test running. Close the test window when you're finished.";
     }

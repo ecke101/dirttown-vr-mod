@@ -1,5 +1,4 @@
 #include "core.hpp"
-#include "../vr/game_builds.hpp"
 #include <picosha2.h>
 #include <algorithm>
 #include <cmath>
@@ -160,19 +159,29 @@ std::vector<fs::path> steamLibraries(const std::vector<fs::path>& roots) {
     }
     return libraries;
 }
-std::string discoverGame() {
-    for (const auto& root : steamLibraries(steamRoots())) {
-        auto game = root / "steamapps/common/Dirt Town Demo";
-        if (fs::is_regular_file(game / "dirttown.exe"))
-            return text(game);
+std::string discoverGame(const std::vector<fs::path>& roots) {
+    const auto libraries = steamLibraries(roots);
+    for (const char* folder : {"Dirt Town", "Dirt Town Demo"}) {
+        for (const auto& root : libraries) {
+            const auto game = root / "steamapps/common" / folder;
+            if (fs::is_regular_file(game / "dirttown.exe"))
+                return text(game);
+        }
     }
     return {};
 }
-Proton findProton(const Config& config, const std::vector<fs::path>& roots) {
-    const auto game = config.game.empty() ? fs::path{} : fs::absolute(path(config.game));
+Proton findProton(const Config& config, const std::vector<fs::path>& roots,
+                  std::optional<dtvr::GameEdition> edition) {
+    auto game = config.game.empty() ? fs::path{} : fs::absolute(path(config.game));
     Proton p;
-    if (!game.empty())
-        p.prefix = game.parent_path().parent_path() / "compatdata" / appId;
+    if (!game.empty()) {
+        if (game.filename().empty())
+            game = game.parent_path();
+        const auto installed =
+            game.filename() == "Dirt Town" ? dtvr::GameEdition::full : dtvr::GameEdition::demo;
+        p.prefix = game.parent_path().parent_path() / "compatdata" /
+                   dtvr::steamAppId(edition.value_or(installed));
+    }
     if (!config.proton.empty()) {
         p.executable = fs::absolute(path(config.proton));
         if (fs::is_directory(p.executable))
@@ -233,18 +242,16 @@ std::string windowsPath(const fs::path& file) {
     return "Z:" + s;
 #endif
 }
-void validateGame(const Config& config) {
-    if (config.game.empty() || !fs::is_regular_file(path(config.game) / "dirttown.exe"))
-        throw std::runtime_error("Select the Dirt Town Demo folder containing dirttown.exe");
-    if (!dtvr::findGameBuild(fileHash(path(config.game) / "dirttown.exe"))) {
-        std::string builds;
-        for (const auto& build : dtvr::gameBuilds) {
-            if (!builds.empty())
-                builds += ", ";
-            builds += std::to_string(build.steamBuild);
-        }
+dtvr::GameEdition validateGame(const Config& config) {
+    const auto file = path(config.game) / "dirttown.exe";
+    if (config.game.empty() || !fs::is_regular_file(file))
         throw std::runtime_error(
-            "Unsupported game executable. Supported Dirt Town Demo Steam builds: " + builds + ".");
+            "Select the Dirt Town or Dirt Town Demo folder containing dirttown.exe");
+    const auto image = readFile(file);
+    try {
+        return dtvr::resolveGame(image).edition;
+    } catch (const std::exception& e) {
+        throw std::runtime_error(std::string("Unsupported game executable. ") + e.what());
     }
 }
 Environment runtimeEnvironment(const Config& config, const Paths& dirs, Environment vars) {
@@ -283,14 +290,15 @@ Environment runtimeEnvironment(const Config& config, const Paths& dirs, Environm
 #endif
     return vars;
 }
-Plan makePlan(const Config& config, const Paths& dirs, const std::string& command,
-              bool diagnostic) {
+Plan makePlan(const Config& config, const Paths& dirs, const std::string& command, bool diagnostic,
+              std::optional<dtvr::GameEdition> edition) {
     config.validate();
-    const bool game = command == "launch";
-    if (game && config.game.empty())
-        throw std::runtime_error("Select the Dirt Town Demo folder containing dirttown.exe");
+    const bool hookTest = command == "hook-test";
+    const bool game = command == "launch" || hookTest;
+    if (game && !edition)
+        edition = validateGame(config);
     Plan p;
-    p.vars = runtimeEnvironment(config, dirs);
+    p.vars = hookTest ? environment() : runtimeEnvironment(config, dirs);
     const auto exe = game                     ? "vr-launch.exe"
                      : command == "probe"     ? "vr-probe.exe"
                      : command == "gpu-test"  ? "temporal-test.exe"
@@ -305,8 +313,8 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
     p.vars["DIRTTOWN_VR_CONTROLLERS"] = config.controllers ? "1" : "0";
     p.vars["DIRTTOWN_VR_TAA"] = config.antialiasing ? "1" : "0";
     p.vars["DIRTTOWN_VR_GRAPHICS"] = config.graphics;
-    p.vars["SteamAppId"] = p.vars["SteamGameId"] = game ? appId : "0";
-    if (diagnostic)
+    p.vars["SteamAppId"] = p.vars["SteamGameId"] = game ? dtvr::steamAppId(*edition) : "0";
+    if (diagnostic || hookTest)
         p.vars["DIRTTOWN_VR_DIAGNOSTIC"] = "1";
     else
         p.vars.erase("DIRTTOWN_VR_DIAGNOSTIC");
@@ -316,12 +324,11 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
 #ifdef _WIN32
     p.command = {text(dirs.binaries / exe)};
 #else
-    auto proton = findProton(config);
-    auto prefix = game ? proton.prefix : dirs.config / "probe-prefix";
+    auto proton = findProton(config, steamRoots(), edition);
+    auto prefix = game && !hookTest ? proton.prefix : dirs.config / "probe-prefix";
     fs::create_directories(prefix);
     p.vars["STEAM_COMPAT_DATA_PATH"] = text(prefix);
     p.vars["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = text(proton.client);
-    p.vars["SteamAppId"] = p.vars["SteamGameId"] = game ? appId : "0";
     p.vars["PROTON_LOG"] = "1";
     p.vars["PROTON_LOG_DIR"] = text(dirs.logs);
     p.vars["PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES"] = "1";
@@ -331,6 +338,8 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
     if (game) {
         p.command.push_back(windowsPath(path(config.game) / "dirttown.exe"));
         p.command.push_back(windowsPath(dirs.binaries / "dirttown-vr.dll"));
+        if (hookTest)
+            p.command.push_back("--verify-hooks");
     }
     p.cwd = game ? fs::absolute(path(config.game)) : dirs.logs;
     return p;
@@ -339,10 +348,9 @@ int run(const Config& config, const Paths& dirs, const std::string& command, boo
     LaunchLock lock(dirs.config / "launch.lock");
     if (gameRunning())
         throw std::runtime_error("Quit Dirt Town before launching a game or GPU/headset test.");
-    if (command == "launch")
-        validateGame(config);
     auto plan = makePlan(config, dirs, command, diagnostic);
-    if (!diagnostic && command != "gpu-test" && command != "core-test" && command != "eye-test")
+    if (!diagnostic && command != "gpu-test" && command != "core-test" && command != "eye-test" &&
+        command != "hook-test")
         std::cout << inspectRuntime(dirs, plan.vars).dump(2) << std::endl;
     Process child;
     auto log = dirs.logs / (command == "launch" ? "launch.log" : "test.log");

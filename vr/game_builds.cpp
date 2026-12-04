@@ -1,0 +1,307 @@
+#include "game_builds.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <picosha2.h>
+
+namespace dtvr {
+struct CodeSignature {
+    uint32_t size;
+    std::string_view digest, mask;
+};
+} // namespace dtvr
+#include "game_signatures.inc"
+
+namespace dtvr {
+namespace {
+template <class T> T read(std::string_view bytes, size_t offset) {
+    if (offset > bytes.size() || sizeof(T) > bytes.size() - offset)
+        throw std::runtime_error("Truncated executable");
+    T value;
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    return value;
+}
+
+struct Section {
+    uint32_t rva, size, offset, flags;
+};
+
+struct Function {
+    uint32_t rva, size;
+};
+
+constexpr uint32_t executable = 0x20000000, readable = 0x40000000, writable = 0x80000000;
+
+class GameImage {
+    std::string_view bytes;
+    std::vector<Section> sections;
+
+  public:
+    uintptr_t base;
+    std::vector<Function> functions;
+
+    GameImage(std::string_view image, uintptr_t mappedBase) : bytes(image), base(mappedBase) {
+        if (read<uint16_t>(bytes, 0) != 0x5a4d)
+            throw std::runtime_error("Expected a Windows PE executable");
+        const size_t pe = read<uint32_t>(bytes, 0x3c);
+        if (read<uint32_t>(bytes, pe) != 0x4550 || read<uint16_t>(bytes, pe + 4) != 0x8664)
+            throw std::runtime_error("Expected an x64 Windows executable");
+        const auto count = read<uint16_t>(bytes, pe + 6);
+        const auto optionalSize = read<uint16_t>(bytes, pe + 20);
+        const size_t optional = pe + 24;
+        if (!count || count > 96 || optionalSize < 144 ||
+            read<uint16_t>(bytes, optional) != 0x20b || read<uint32_t>(bytes, optional + 108) < 4)
+            throw std::runtime_error("Invalid PE headers");
+        const auto imageSize = read<uint32_t>(bytes, optional + 56);
+        if (mappedBase && imageSize != image.size())
+            throw std::runtime_error("PE image size changed during load");
+        if (!mappedBase)
+            base = read<uint64_t>(bytes, optional + 24);
+        for (size_t i = 0; i < count; ++i) {
+            const size_t field = optional + optionalSize + i * 40;
+            const auto flags = read<uint32_t>(bytes, field + 36);
+            const auto rva = read<uint32_t>(bytes, field + 12);
+            const auto size = read<uint32_t>(bytes, field + 8);
+            if (rva > imageSize || size > imageSize - rva)
+                throw std::runtime_error("Invalid PE section range");
+            const auto available =
+                mappedBase ? size : std::min(size, read<uint32_t>(bytes, field + 16));
+            const auto offset = mappedBase ? rva : read<uint32_t>(bytes, field + 20);
+            if (!available)
+                continue;
+            if (offset > bytes.size() || available > bytes.size() - offset)
+                throw std::runtime_error("Truncated PE section");
+            sections.push_back({rva, available, offset, flags});
+        }
+        const auto entries = region(read<uint32_t>(bytes, optional + 136),
+                                    read<uint32_t>(bytes, optional + 140), readable);
+        if (entries.empty() || entries.size() % 12)
+            throw std::runtime_error("Missing or invalid x64 function table");
+        functions.reserve(entries.size() / 12);
+        for (size_t i = 0; i < entries.size(); i += 12) {
+            const auto begin = read<uint32_t>(entries, i), end = read<uint32_t>(entries, i + 4);
+            if (begin >= end || (!functions.empty() && begin <= functions.back().rva) ||
+                region(begin, end - begin, executable).empty())
+                throw std::runtime_error("Invalid x64 function bounds");
+            functions.push_back({begin, end - begin});
+        }
+    }
+
+    std::string_view region(uint32_t rva, uint32_t size, uint32_t flags) const {
+        for (const auto& section : sections) {
+            if (rva < section.rva || (section.flags & flags) != flags)
+                continue;
+            const auto offset = rva - section.rva;
+            if (offset < section.size && size <= section.size - offset)
+                return bytes.substr(size_t(section.offset) + offset, size);
+        }
+        return {};
+    }
+
+    uint32_t functionSize(uint32_t rva) const {
+        const auto found = std::lower_bound(functions.begin(), functions.end(), rva,
+                                            [](auto function, auto value) {
+                                                return function.rva < value;
+                                            });
+        return found != functions.end() && found->rva == rva ? found->size : 0;
+    }
+
+    // x64 relative operands are signed and based at the end of the instruction.
+    uint32_t relative(uint32_t operand) const {
+        const auto data = region(operand, 4, executable);
+        const auto target = int64_t(operand) + 4 + read<int32_t>(data, 0);
+        if (target <= 0 || target > UINT32_MAX)
+            throw std::runtime_error("Invalid relative address");
+        return static_cast<uint32_t>(target);
+    }
+};
+
+bool matches(const GameImage& image, uint32_t rva, const CodeSignature& signature) {
+    if (image.functionSize(rva) != signature.size)
+        return false;
+    std::string code(image.region(rva, signature.size, executable));
+    constexpr std::string_view alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t offset = 0;
+    for (char c : signature.mask) {
+        const auto delta = alphabet.find(c);
+        offset += delta;
+        if (delta == alphabet.size() - 1)
+            continue;
+        code.replace(offset, 4, 4, '\0');
+        offset += 4;
+    }
+    return picosha2::hash256_hex_string(code) == signature.digest;
+}
+
+uint32_t findFunction(const GameImage& image, const CodeSignature& signature, const char* name) {
+    uint32_t match = 0;
+    for (const auto& function : image.functions) {
+        if (function.size != signature.size || !matches(image, function.rva, signature))
+            continue;
+        if (match)
+            throw std::runtime_error(std::string("Ambiguous ") + name);
+        match = function.rva;
+    }
+    if (!match)
+        throw std::runtime_error(std::string("Missing ") + name);
+    return match;
+}
+
+void checkTarget(const GameImage& image, uint32_t operand, uint32_t expected, const char* name) {
+    if (image.relative(operand) != expected)
+        throw std::runtime_error(std::string("Unexpected ") + name + " target");
+}
+
+void checkFunction(const GameImage& image, uint32_t rva, const CodeSignature& code,
+                   const char* name) {
+    if (!matches(image, rva, code))
+        throw std::runtime_error(std::string("Changed ") + name);
+}
+
+void resolveSdl(const GameImage& image, const std::array<CodeSignature, sdlSlots.size()>& code,
+                GameBuild& build) {
+    uint32_t table = 0;
+    for (const auto& function : image.functions) {
+        if (function.size != code[0].size || !matches(image, function.rva, code[0]))
+            continue;
+        // The initialization tail jumps through its own dynapi slot. Several
+        // SDL wrappers have the same shape, so check the other API slots too.
+        const auto attachSlot = image.relative(function.rva + 0x34);
+        if (attachSlot < sdlSlots[0] * 8)
+            continue;
+        const auto candidate = attachSlot - sdlSlots[0] * 8;
+        const auto slots = image.region(candidate, (sdlSlots.back() + 1) * 8, readable | writable);
+        if (slots.empty() || candidate % 8)
+            continue;
+        bool valid = read<uint64_t>(slots, sdlSlots[0] * 8) == image.base + function.rva;
+        for (size_t i = 1; valid && i < sdlSlots.size(); ++i) {
+            const auto address = read<uint64_t>(slots, sdlSlots[i] * 8);
+            valid = address >= image.base && address - image.base <= UINT32_MAX &&
+                    matches(image, static_cast<uint32_t>(address - image.base), code[i]);
+        }
+        if (!valid)
+            continue;
+        if (table)
+            throw std::runtime_error("Ambiguous SDL API table");
+        table = candidate;
+    }
+    if (!table)
+        throw std::runtime_error("Missing or changed SDL API table");
+    uint32_t keyboard = 0;
+    for (const auto& function : image.functions) {
+        if (function.size != 7)
+            continue;
+        const auto thunk = image.region(function.rva, function.size, executable);
+        if (thunk.substr(0, 3) != "\x48\xff\x25" ||
+            image.relative(function.rva + 3) != table + sdlSlots[3] * 8)
+            continue;
+        if (keyboard)
+            throw std::runtime_error("Ambiguous SDL keyboard thunk");
+        keyboard = function.rva;
+    }
+    if (!keyboard)
+        throw std::runtime_error("Missing SDL keyboard thunk");
+    build.sdlApiTable = table;
+    build.hooks.keyboard = keyboard;
+}
+
+void checkBindings(const GameImage& image, uint32_t analog, bool full) {
+    // Following the analog routine's table reference confirms the channels
+    // consumed by the controller hook even if data and code moved separately.
+    const auto table = image.relative(analog + (full ? 0x126 : 0xc4));
+    constexpr std::array<std::string_view, 4> names{"loader.lift", "loader.curl",
+                                                    "dozer.blade_angle", "dozer.blade_pitch"};
+    constexpr std::array<unsigned, 4> demoRows{0x380, 0x3b8, 0x968, 0x9a0};
+    constexpr std::array<unsigned, 4> fullRows{0x480, 0x4c8, 0xe58, 0xea0};
+    for (size_t i = 0; i < names.size(); ++i) {
+        const auto row = table + (full ? fullRows[i] : demoRows[i]);
+        const auto entry = image.region(row - 8, 0x2b, readable);
+        const auto address = read<uint64_t>(entry, 0);
+        if (address < image.base || address - image.base > UINT32_MAX)
+            throw std::runtime_error("Invalid hydraulic binding name address");
+        const auto name = image.region(static_cast<uint32_t>(address - image.base),
+                                       static_cast<uint32_t>(names[i].size() + 1), readable);
+        if (name.empty() || name.back() != '\0' || name.substr(0, name.size() - 1) != names[i] ||
+            entry[0x2a] != static_cast<char>(4 + i))
+            throw std::runtime_error("Changed hydraulic bindings");
+    }
+}
+
+GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
+    const bool full = edition == GameEdition::full;
+    GameBuild build{};
+    build.edition = edition;
+    build.layout = full ? GameLayout{fullViewSize, 0x138,   0xb40,   0x140,  0x1506c,
+                                     0x14c60,      0x11808, 0x11810, 0x119a8}
+                        : GameLayout{demoViewSize, 0x100,  0x9f0,  0x108, 0xeaa0,
+                                     0xe8c0,       0xc618, 0xc620, 0xc748};
+    auto& hooks = build.hooks;
+    hooks.render = findFunction(image, full ? fullRenderCode : demoRenderCode, "world renderer");
+    hooks.vertex = findFunction(image, vertexCode, "vertex uniforms");
+    hooks.fragment = findFunction(image, fragmentCode, "fragment uniforms");
+    hooks.projection = findFunction(image, projectionCode, "camera projection");
+    hooks.submit = findFunction(image, submitCode, "D3D12 submission");
+    hooks.resize = findFunction(image, full ? fullResizeCode : demoResizeCode, "render resize");
+    hooks.analog = findFunction(image, full ? fullAnalogCode : demoAnalogCode, "analog input");
+    build.onFoot = findFunction(image, full ? fullOnFootCode : demoOnFootCode, "walker check");
+    build.findLoader =
+        findFunction(image, full ? fullFindLoaderCode : demoFindLoaderCode, "loader lookup");
+    build.findDozer =
+        findFunction(image, full ? fullFindDozerCode : demoFindDozerCode, "dozer lookup");
+
+    const auto first =
+        findFunction(image, full ? fullPlay1Code : demoPlay1Code, "play render caller");
+    const auto second =
+        findFunction(image, full ? fullPlay2Code : demoPlay2Code, "alternate play render caller");
+    const auto firstOperand = first + (full ? 0x258 : 0x152);
+    const auto secondOperand = second + (full ? 0x153 : 0x2e7);
+    checkTarget(image, firstOperand, hooks.render, "play renderer");
+    checkTarget(image, secondOperand, hooks.render, "alternate play renderer");
+    build.playCallers = {firstOperand + 4, secondOperand + 4};
+
+    checkTarget(image, hooks.render + (full ? 0x7b5 : 0x1e9), hooks.projection, "projection");
+    checkFunction(image, image.relative(hooks.resize + 0x80),
+                  full ? fullTargetsCode : demoTargetsCode, "render target setup");
+    if (full) {
+        checkFunction(image, image.relative(hooks.render + 0x3faa), fullViewCode, "view uniforms");
+        checkFunction(image, image.relative(build.onFoot + 0x4d), fullWalkerLookupCode,
+                      "walker collection lookup");
+        const auto loader = image.relative(build.findLoader + 0x14);
+        checkFunction(image, loader, fullLoaderLookupCode, "loader collection lookup");
+        checkTarget(image, build.findLoader + 0x39, loader, "second loader collection");
+        checkFunction(image, image.relative(build.findDozer + 0x8), fullDozerLookupCode,
+                      "dozer collection lookup");
+    }
+
+    checkBindings(image, hooks.analog, full);
+    resolveSdl(image, full ? fullSdlCode : demoSdlCode, build);
+    return build;
+}
+} // namespace
+
+GameBuild resolveGame(std::string_view bytes, uintptr_t mappedBase) {
+    const GameImage image(bytes, mappedBase);
+    GameBuild result{};
+    unsigned matches = 0;
+    std::string errors;
+    for (auto edition : {GameEdition::full, GameEdition::demo}) {
+        try {
+            result = resolveEdition(image, edition);
+            ++matches;
+        } catch (const std::exception& e) {
+            errors += edition == GameEdition::full ? " Full game: " : " Demo: ";
+            errors += e.what();
+            errors += '.';
+        }
+    }
+    if (matches == 1)
+        return result;
+    if (matches > 1)
+        throw std::runtime_error("Conflicting game layout matches");
+    throw std::runtime_error("VR signatures did not match." + errors);
+}
+} // namespace dtvr

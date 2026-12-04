@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Regenerate the VR code fingerprints from the two locally owned reference builds."""
+
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import struct
+
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_GRP_CALL, CS_GRP_JUMP
+from capstone.x86 import X86_INS_XBEGIN, X86_OP_MEM, X86_OP_IMM, X86_REG_RIP
+from pefile import PE, DIRECTORY_ENTRY
+
+# These locations are generation inputs for the verified reference executables.
+# The runtime does not use them to locate a hook.
+DEMO = {
+    "render": 0x64CAC0, "vertex": 0xD56A60, "fragment": 0xD56B20,
+    "projection": 0x6256E0, "resize": 0x6264F0, "submit": 0xE8E540,
+    "analog": 0x299D80, "onFoot": 0x939CF0, "findLoader": 0x939430,
+    "findDozer": 0x939810, "play1": 0x244CD0, "play2": 0x2E9E90,
+    "targets": 0x626260,
+}
+FULL = {
+    "render": 0xBDDBC0, "vertex": 0x1376460, "fragment": 0x1376520,
+    "projection": 0xBA2FC0, "resize": 0xBA57E0, "submit": 0x14AE240,
+    "analog": 0x96E0, "onFoot": 0xC4C7A0, "findLoader": 0xC4B4F0,
+    "findDozer": 0xC4C2A0, "play1": 0x7655A0, "play2": 0x7FFE00,
+    "targets": 0xBA5550, "view": 0xBC3C50, "walkerLookup": 0xC38E40,
+    "loaderLookup": 0xC37CB0, "dozerLookup": 0xC36330,
+}
+
+SDL_SLOTS = (28, 151, 294, 401, 608, 665, 825, 827)
+ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+class Image:
+    def __init__(self, path, digest):
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"{path} differs from its reference Steam build")
+        self.pe = PE(data=data, fast_load=True)
+        self.pe.parse_data_directories(
+            directories=[DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXCEPTION"]]
+        )
+        self.base = self.pe.OPTIONAL_HEADER.ImageBase
+        self.functions = {
+            entry.struct.BeginAddress: entry.struct.EndAddress
+            for entry in self.pe.DIRECTORY_ENTRY_EXCEPTION
+        }
+
+    def sdl_wrapper(self, table, slot):
+        pointer, = struct.unpack("<Q", self.pe.get_data(table + slot * 8, 8))
+        return pointer - self.base
+
+    def fingerprint(self, start):
+        end = self.functions[start]
+        raw = self.pe.get_data(start, end - start)
+        normalized = bytearray(raw)
+        offsets = []
+        decoder = Cs(CS_ARCH_X86, CS_MODE_64)
+        decoder.detail = True
+        decoder.skipdata = True
+        for ins in decoder.disasm(raw, self.base + start):
+            if not ins.id:
+                continue
+            offset = ins.address - self.base - start
+            if any(op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP for op in ins.operands):
+                # RIP-relative addressing always encodes a four-byte displacement.
+                if not ins.disp_offset or ins.disp_offset + 4 > ins.size:
+                    raise ValueError(f"Unexpected RIP-relative encoding at {ins.address:#x}")
+                offsets.append(offset + ins.disp_offset)
+            if ins.group(CS_GRP_JUMP) or ins.group(CS_GRP_CALL) or ins.id == X86_INS_XBEGIN:
+                if any(op.type == X86_OP_IMM and not self.base + start <= op.imm < self.base + end
+                       for op in ins.operands):
+                    if ins.imm_size != 4:
+                        raise ValueError(f"Unexpected relative branch at {ins.address:#x}")
+                    offsets.append(offset + ins.imm_offset)
+
+        previous_end = 0
+        mask = []
+        for offset in offsets:
+            if offset < previous_end:
+                raise ValueError("Overlapping relocatable operands")
+            skips, delta = divmod(offset - previous_end, 63)
+            mask.extend("/" * skips)
+            mask.append(ALPHABET[delta])
+            normalized[offset:offset + 4] = bytes(4)
+            previous_end = offset + 4
+        return len(raw), sha256(normalized).hexdigest(), "".join(mask)
+
+
+def emit_signature(name, signature):
+    size, digest, mask = signature
+    print(f"inline constexpr CodeSignature {name}{{{size},")
+    print(f'    "{digest}",')
+    lines = [f'    "{mask[i:i+92]}"' for i in range(0, len(mask), 92)]
+    print("\n".join(lines or ["    {}"]) + "};\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("demo", type=Path, help="Dirt Town Demo Steam build 26690600")
+    parser.add_argument("full", type=Path, help="Dirt Town Steam build 27140130")
+    args = parser.parse_args()
+    demo = Image(args.demo, "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
+    full = Image(args.full, "2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee")
+    demo_code = {name: demo.fingerprint(rva) for name, rva in DEMO.items()}
+    full_code = {name: full.fingerprint(rva) for name, rva in FULL.items()}
+    print("""#pragma once
+
+// Function fingerprints from Demo build 26690600 and full-game build 27140130.
+// The masks skip four-byte RIP-relative operands and branches leaving a
+// function. All other bytes, including stack/object offsets and branches
+// inside the function, participate in the hash.
+namespace dtvr {""")
+    common = {name for name, code in demo_code.items() if full_code.get(name) == code}
+    for name in demo_code:
+        if name in common:
+            emit_signature(name + "Code", demo_code[name])
+    for edition, image, code, table in (
+        ("demo", demo, demo_code, 0x1470280),
+        ("full", full, full_code, 0x1AE4F60),
+    ):
+        for name, signature in code.items():
+            if name not in common:
+                emit_signature(edition + name[0].upper() + name[1:] + "Code", signature)
+        names = []
+        for slot in SDL_SLOTS:
+            name = f"{edition}Sdl{slot}Code"
+            names.append(name)
+            emit_signature(name, image.fingerprint(image.sdl_wrapper(table, slot)))
+        print(f"inline constexpr std::array {edition}SdlCode{{{', '.join(names)}}};\n")
+    print("} // namespace dtvr")
+
+
+if __name__ == "__main__":
+    main()

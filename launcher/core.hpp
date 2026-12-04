@@ -1,9 +1,10 @@
 #pragma once
 #include "platform.hpp"
+#include "../vr/game_builds.hpp"
+#include <optional>
 #include <json.hpp>
 namespace launcher {
 using Json = nlohmann::json;
-inline constexpr const char* appId = "5471710";
 std::string readFile(const fs::path& file);
 void writeFile(const fs::path& file, const std::string& data);
 std::string sha256(const std::string& data);
@@ -25,13 +26,14 @@ struct Config {
 std::vector<fs::path> steamRoots();
 std::vector<fs::path> steamLibraries(const std::vector<fs::path>& roots);
 std::vector<std::string> vdfPaths(const std::string& data);
-std::string discoverGame();
+std::string discoverGame(const std::vector<fs::path>& roots = steamRoots());
 struct Proton {
     fs::path executable, prefix, client;
 };
-Proton findProton(const Config& config, const std::vector<fs::path>& roots = steamRoots());
+Proton findProton(const Config& config, const std::vector<fs::path>& roots = steamRoots(),
+                  std::optional<dtvr::GameEdition> edition = std::nullopt);
 std::string windowsPath(const fs::path& file);
-void validateGame(const Config& config);
+dtvr::GameEdition validateGame(const Config& config);
 Environment runtimeEnvironment(const Config& config, const Paths& dirs,
                                Environment vars = environment());
 Json inspectRuntime(const Paths& dirs, const Environment& vars);
@@ -41,7 +43,7 @@ struct Plan {
     fs::path cwd;
 };
 Plan makePlan(const Config& config, const Paths& dirs, const std::string& command,
-              bool diagnostic = false);
+              bool diagnostic = false, std::optional<dtvr::GameEdition> edition = std::nullopt);
 int run(const Config& config, const Paths& dirs, const std::string& command,
         bool diagnostic = false);
 Paths prepare();

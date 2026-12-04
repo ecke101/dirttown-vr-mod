@@ -1,5 +1,6 @@
 #pragma once
 #include "xr_d3d12.hpp"
+#include "game_builds.hpp"
 
 namespace dtvr {
 inline XrQuaternionf conjugate(XrQuaternionf q) {
@@ -93,10 +94,11 @@ struct CameraMatrices {
     Matrix view, viewProjection, inverseViewProjection;
 };
 inline const void* patchEyeView(const CameraMatrices& matrices, uint32_t slot, const void* data,
-                                uint32_t length, std::array<unsigned char, 1744>& copy) {
+                                uint32_t length, uint32_t viewSize,
+                                std::array<unsigned char, fullViewSize>& copy) {
     // The renderer also uploads this View layout for planar mirrors. Only the
     // primary view starts with the exact VP returned for the active eye camera.
-    if (slot != 0 || length != copy.size() ||
+    if (slot != 0 || length != viewSize ||
         std::memcmp(data, matrices.viewProjection.data(), sizeof(Matrix)) != 0)
         return data;
     std::memcpy(copy.data(), data, length);
@@ -198,17 +200,20 @@ inline void verifyCameraMath() {
     // A reflected view shares the buffer layout but must retain its own VP,
     // inverse and reflected basis. Exercise the same routing used by the hooks.
     auto eye = cameraMatrices(gameOrientation(.4f, -.2f), fov, .3f, 2000.f);
-    std::array<unsigned char, 1744> primary{}, auxiliary{}, copy{};
+    std::array<unsigned char, fullViewSize> primary{}, auxiliary{}, copy{};
     primary.fill(0x5a);
     auxiliary.fill(0xa5);
     std::memcpy(primary.data(), eye.viewProjection.data(), sizeof(Matrix));
-    if (patchEyeView(eye, 0, primary.data(), primary.size(), copy) != copy.data() ||
-        std::memcmp(copy.data() + 64, eye.inverseViewProjection.data(), sizeof(Matrix)) ||
-        std::memcmp(copy.data() + 192, eye.view.data(), sizeof(Matrix)) ||
-        std::memcmp(copy.data() + 256, primary.data() + 256, primary.size() - 256) ||
-        patchEyeView(eye, 0, auxiliary.data(), auxiliary.size(), copy) != auxiliary.data() ||
-        patchEyeView(eye, 1, primary.data(), primary.size(), copy) != primary.data() ||
-        patchEyeView(eye, 0, primary.data(), 240, copy) != primary.data())
-        throw std::runtime_error("VR primary/mirror View routing self-check failed");
+    for (auto size : {demoViewSize, fullViewSize}) {
+        if (patchEyeView(eye, 0, primary.data(), size, size, copy) != copy.data() ||
+            std::memcmp(copy.data(), primary.data(), 64) ||
+            std::memcmp(copy.data() + 64, eye.inverseViewProjection.data(), 64) ||
+            std::memcmp(copy.data() + 192, eye.view.data(), 64) ||
+            std::memcmp(copy.data() + 256, primary.data() + 256, size - 256) ||
+            patchEyeView(eye, 0, auxiliary.data(), size, size, copy) != auxiliary.data() ||
+            patchEyeView(eye, 1, primary.data(), size, size, copy) != primary.data() ||
+            patchEyeView(eye, 0, primary.data(), 240, size, copy) != primary.data())
+            throw std::runtime_error("Primary and mirror View routing failed");
+    }
 }
 } // namespace dtvr

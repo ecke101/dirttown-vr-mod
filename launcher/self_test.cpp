@@ -1,5 +1,4 @@
 #include "core.hpp"
-#include "../vr/game_builds.hpp"
 #include <clocale>
 #include <cmath>
 #include <fstream>
@@ -35,20 +34,7 @@ void selfTest() {
     } cleanup{root};
     Paths dirs{root / "config", root / "cache", root / "logs", root / "bin", root / "legacy"};
     Config c;
-    const auto* original =
-        dtvr::findGameBuild("4f830861d4be3afd43cf45b2056a48afc716118efec2f3b28380766f8b9cc97f");
-    const auto* updated =
-        dtvr::findGameBuild("d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898");
-    require(original && original->steamBuild == 26658761 && updated &&
-                updated->steamBuild == 26690600,
-            "exact executable fingerprints select both supported builds");
-    require(original->matchesImage(0x1e4d000, 0x6af7b17f) &&
-                updated->matchesImage(0x1e4e000, 0x6afa43c9) &&
-                !updated->matchesImage(original->imageSize, original->timestamp) &&
-                !original->matchesImage(updated->imageSize, updated->timestamp),
-            "mixed executable/address profiles are rejected");
-    require(!dtvr::findGameBuild("") && !dtvr::findGameBuild(std::string(64, '0')),
-            "unknown executables are rejected");
+    constexpr auto demo = dtvr::GameEdition::demo, full = dtvr::GameEdition::full;
     require(!c.antialiasing && !Config::fromJson(Json::object()).antialiasing,
             "antialiasing defaults off");
     require(Config::fromJson({{"antialiasing", true}}).antialiasing,
@@ -87,7 +73,13 @@ void selfTest() {
     writeFile(steam / "steamapps/libraryfolders.vdf", "\"path\" " + Json(text(other)).dump());
     auto libraries = steamLibraries({steam});
     require(libraries.size() == 2 && libraries[1] == other, "secondary Steam libraries");
-    privateDirectory(path(c.game));
+    const auto demoInstall = steam / "steamapps/common/Dirt Town Demo";
+    const auto fullInstall = other / "steamapps/common/Dirt Town";
+    writeFile(demoInstall / "dirttown.exe", "fixture");
+    require(fs::equivalent(path(discoverGame({steam})), demoInstall), "discover demo");
+    writeFile(fullInstall / "dirttown.exe", "fixture");
+    require(fs::equivalent(path(discoverGame({steam})), fullInstall),
+            "prefer full game in secondary library");
     writeFile(path(c.game) / "dirttown.exe", "unknown game");
     rejects(
         [&] {
@@ -101,7 +93,7 @@ void selfTest() {
 #ifndef _WIN32
     auto proton = root / "Recorded Proton/proton";
     writeFile(proton, "fixture");
-    auto prefix = path(c.game).parent_path().parent_path() / "compatdata" / appId;
+    auto prefix = path(c.game).parent_path().parent_path() / "compatdata" / dtvr::steamAppId(demo);
     writeFile(prefix / "config_info", text(proton.parent_path()) + "/files/share/fonts/\n");
     require(findProton(c, {steam}).executable == proton, "recorded Proton");
     c.proton = text(proton);
@@ -132,7 +124,7 @@ void selfTest() {
                 break;
         c.scale = .625;
         require(c.scaleArgument() == "0.625", "locale-independent GUI scale argument");
-        return makePlan(c, dirs, "launch");
+        return makePlan(c, dirs, "launch", false, demo);
     }();
     require(plan.vars.at("DIRTTOWN_VR_RESOLUTION_SCALE") == "0.625",
             "locale-independent injected scale");
@@ -147,14 +139,30 @@ void selfTest() {
     require(plan.command.size() == 5 && plan.command[0] == c.proton && plan.command[1] == "run" &&
                 plan.command[3].find("Z:") == 0,
             "Proton plan");
-    require(plan.vars.at("STEAM_COMPAT_DATA_PATH") ==
-                text(path(c.game).parent_path().parent_path() / "compatdata" / appId),
-            "correct game prefix");
+    require(
+        plan.vars.at("STEAM_COMPAT_DATA_PATH") ==
+            text(path(c.game).parent_path().parent_path() / "compatdata" / dtvr::steamAppId(demo)),
+        "correct game prefix");
 #endif
+    require(plan.vars.at("SteamAppId") == "5471710" && plan.vars.at("SteamGameId") == "5471710",
+            "demo Steam identity");
+    auto fullPlan = makePlan(c, dirs, "launch", false, full);
+    require(fullPlan.vars.at("SteamAppId") == "5275590" &&
+                fullPlan.vars.at("SteamGameId") == "5275590",
+            "use verified full-game edition even in a renamed folder");
+#ifndef _WIN32
+    require(fullPlan.vars.at("STEAM_COMPAT_DATA_PATH") ==
+                text(path(c.game).parent_path().parent_path() / "compatdata" / "5275590"),
+            "full game prefix");
+#endif
+    const auto hookTest = makePlan(c, dirs, "hook-test", false, full);
+    require(hookTest.command.back() == "--verify-hooks" &&
+                hookTest.vars.at("DIRTTOWN_VR_DIAGNOSTIC") == "1",
+            "suspended hook verification plan");
     fs::remove(dirs.binaries / "dirttown-vr.dll");
     rejects(
         [&] {
-            makePlan(c, dirs, "launch");
+            makePlan(c, dirs, "launch", false, demo);
         },
         "missing binary validation");
     auto manifest = root / "runtime/custom.json";

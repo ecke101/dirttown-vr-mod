@@ -1,4 +1,4 @@
-add_library(launcher-core STATIC core.cpp platform.cpp bundle.cpp runtime.cpp self_test.cpp "${LAUNCHER_DEPS}/miniz-3.1.2/miniz_tinfl.c")
+add_library(launcher-core STATIC core.cpp ../vr/game_builds.cpp platform.cpp bundle.cpp runtime.cpp self_test.cpp "${LAUNCHER_DEPS}/miniz-3.1.2/miniz_tinfl.c")
 target_include_directories(launcher-core PUBLIC "${LAUNCHER_DEPS}" "${LAUNCHER_DEPS}/miniz-3.1.2" "${OPENXR_INCLUDE}")
 target_compile_definitions(launcher-core PUBLIC DTVR_VERSION="${PROJECT_VERSION}" NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS MINIZ_NO_ARCHIVE_APIS MINIZ_NO_DEFLATE_APIS MINIZ_NO_STDIO MINIZ_NO_TIME)
 if(WIN32)

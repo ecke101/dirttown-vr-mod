@@ -25,7 +25,7 @@ int main(const std::vector<std::string>& args) {
             if (a == "--help" || a == "-h") {
                 std::cout
                     << "Dirt Town VR " << DTVR_VERSION
-                    << "\nUsage: dirttown-vr [gui|launch|runtime|probe|gpu-test|core-test|eye-test|prepare|self-test]\n"
+                    << "\nUsage: dirttown-vr [gui|launch|hook-test|runtime|probe|gpu-test|core-test|eye-test|prepare|self-test]\n"
                        "  --game FOLDER --proton FILE --runtime MANIFEST --resolution-scale 0.25-1.5\n"
                        "  --graphics auto|d3d12|d3d11 --no-controllers --no-taa --diagnostic\n";
                 return 0;
@@ -56,9 +56,9 @@ int main(const std::vector<std::string>& args) {
                 graphical = true;
             } else if (a == "--report")
                 report = path(next());
-            else if (a == "gui" || a == "launch" || a == "runtime" || a == "probe" ||
-                     a == "gpu-test" || a == "core-test" || a == "eye-test" || a == "prepare" ||
-                     a == "self-test")
+            else if (a == "gui" || a == "launch" || a == "hook-test" || a == "runtime" ||
+                     a == "probe" || a == "gpu-test" || a == "core-test" || a == "eye-test" ||
+                     a == "prepare" || a == "self-test")
                 command = a;
             else
                 throw std::runtime_error("Unknown argument: " + a);

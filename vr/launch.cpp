@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <cstdio>
 #include <string>
@@ -18,7 +19,7 @@ static void require(bool ok, const char* message) {
         ExitProcess(1);
     }
 }
-int wmain(int argc, wchar_t** argv) {
+static int launch(int argc, wchar_t** argv) {
     wchar_t filename[32768];
     GetModuleFileNameW(nullptr, filename, 32768);
     wchar_t logDirectory[32768]{};
@@ -100,7 +101,7 @@ int wmain(int argc, wchar_t** argv) {
         require(false, "Render hook initialization failed; see inject.log");
     }
     if (verifyHooks) {
-        // Verify exact-build selection and every MinHook trampoline while the
+        // Verify address resolution and every MinHook trampoline while the
         // newly created game's main thread is still suspended. No game logic,
         // save loading, rendering or OpenXR session is started by this check.
         require(TerminateProcess(process.hProcess, 0), "Close hook verification process");
@@ -109,15 +110,24 @@ int wmain(int argc, wchar_t** argv) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         child = nullptr;
-        std::printf("PASS: VR hooks verified without starting the game main thread.\n");
+        std::fprintf(stderr, "PASS: VR hooks verified without starting the game main thread.\n");
         return 0;
     }
-    ResumeThread(process.hThread);
+    require(ResumeThread(process.hThread) != DWORD(-1), "Resume game main thread");
     CloseHandle(process.hThread);
-    std::printf("Started Dirt Town with experimental render hooks. PID %lu\n", process.dwProcessId);
+    std::fprintf(stderr, "Started Dirt Town with VR hooks. PID %lu\n", process.dwProcessId);
     WaitForSingleObject(process.hProcess, INFINITE);
     GetExitCodeProcess(process.hProcess, &result);
     CloseHandle(process.hProcess);
     child = nullptr;
     return (int)result;
+}
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv)
+        return 1;
+    const int result = launch(argc, argv);
+    LocalFree(argv);
+    return result;
 }

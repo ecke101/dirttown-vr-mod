@@ -243,7 +243,7 @@ class GtkApp {
         auto gameBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         gtk_box_pack_start(GTK_BOX(box), gameBox, FALSE, FALSE, 4);
         game = field(gameBox, "Game installation", config.game, true);
-        gtk_widget_set_tooltip_text(game, "Select the folder containing Dirt Town Demo.");
+        gtk_widget_set_tooltip_text(game, "Select the Dirt Town or Dirt Town Demo folder.");
         row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
         gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
         launch = button(row, "Launch VR", "launch");
