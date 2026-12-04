@@ -116,12 +116,15 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         srvStride =
             device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         unsigned index = 0;
+        D3D12_RENDER_TARGET_VIEW_DESC eyeView{};
+        eyeView.Format = xr.format;
+        eyeView.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
         for (unsigned i = 0; i < 2; ++i) {
             descriptorStart[i] = index;
             for (auto& image : xr.eyes[i].images) {
                 auto h = rtvHeap->GetCPUDescriptorHandleForHeapStart();
                 h.ptr += rtvStride * index++;
-                device->CreateRenderTargetView(image.texture, nullptr, h);
+                device->CreateRenderTargetView(image.texture, &eyeView, h);
             }
         }
         temporal.setup(device.Get(), xr.renderWidth, xr.renderHeight, temporalShader,
@@ -207,10 +210,7 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
             commands->SetGraphicsRootSignature(root.Get());
             commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             auto& eye = xr.eyes[i];
-            auto* image = eye.images[eye.acquired].texture;
-            auto barrier =
-                transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
-            commands->ResourceBarrier(1, &barrier);
+            xr.beginEyeRender(commands.Get(), eye);
             auto target = rtvHeap->GetCPUDescriptorHandleForHeapStart();
             target.ptr += (descriptorStart[i] + eye.acquired) * rtvStride;
             auto source = srvHeap->GetGPUDescriptorHandleForHeapStart();
@@ -225,9 +225,7 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
             auto hudDescriptor = srvHeap->GetGPUDescriptorHandleForHeapStart();
             hudDescriptor.ptr += 2 * srvStride;
             hud.draw(commands.Get(), hudDescriptor, xr.views[i], xr.head.pose);
-            barrier =
-                transition(image, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
-            commands->ResourceBarrier(1, &barrier);
+            xr.endEyeRender(commands.Get(), eye);
         }
         check_hr(commands->Close(), "Close eye blit commands");
         ID3D12CommandList* lists[] = {commands.Get()};

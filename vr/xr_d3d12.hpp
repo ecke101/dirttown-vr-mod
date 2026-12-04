@@ -73,6 +73,17 @@ inline void check_xr(XrResult result, const char* operation) {
     F(xrReleaseSwapchainImage)                                                                     \
     F(xrEndFrame)
 
+inline D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
+                                         D3D12_RESOURCE_STATES after) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    return barrier;
+}
+
 struct Eye {
     XrSwapchain swapchain = XR_NULL_HANDLE;
     uint32_t width = 0, height = 0, acquired = 0, runtimeAcquired = 0;
@@ -510,6 +521,23 @@ class XrBridge {
         eye.images.resize(1, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
         eye.images[0].texture = eye.interopTarget.Get();
     }
+    // Native OpenXR colour images arrive and leave in RENDER_TARGET. Only
+    // the private D3D11 interop textures need barriers around the eye draw.
+    void beginEyeRender(ID3D12GraphicsCommandList* commands, const Eye& eye) const {
+        if (eye.interopTarget) {
+            auto barrier = transition(eye.interopTarget.Get(), D3D12_RESOURCE_STATE_COMMON,
+                                      D3D12_RESOURCE_STATE_RENDER_TARGET);
+            commands->ResourceBarrier(1, &barrier);
+        }
+    }
+    void endEyeRender(ID3D12GraphicsCommandList* commands, const Eye& eye) const {
+        if (eye.interopTarget) {
+            const auto next = on12 ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_COMMON;
+            auto barrier = transition(eye.interopTarget.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                      next);
+            commands->ResourceBarrier(1, &barrier);
+        }
+    }
     void copyD3D11Eyes() {
         for (auto& eye : eyes) {
             ID3D11Resource* resource = eye.wrappedTarget.Get();
@@ -609,15 +637,5 @@ inline Matrix projection(const XrFovf& fov, float nearZ = 0.05f, float farZ = 10
     m[11] = -1;
     m[14] = farZ * nearZ / (nearZ - farZ);
     return m;
-}
-inline D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
-                                         D3D12_RESOURCE_STATES after) {
-    D3D12_RESOURCE_BARRIER barrier{};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = resource;
-    barrier.Transition.StateBefore = before;
-    barrier.Transition.StateAfter = after;
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    return barrier;
 }
 } // namespace dtvr

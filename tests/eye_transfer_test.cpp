@@ -67,7 +67,8 @@ int main(int argc, char**) {
                 eye.images11.resize(1, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
                 eye.images11[0].texture = targets11[i].Get();
             } else {
-                targets[i] = texture(eye.width, eye.height, xr.format, D3D12_RESOURCE_STATE_COMMON);
+                targets[i] = texture(eye.width, eye.height, DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                                     D3D12_RESOURCE_STATE_RENDER_TARGET);
                 eye.images.resize(1, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
                 eye.images[0].texture = targets[i].Get();
             }
@@ -163,7 +164,7 @@ int main(int argc, char**) {
                          "Create readback");
                 check_hr(allocator->Reset(), "Reset readback allocator");
                 check_hr(commands->Reset(allocator.Get(), nullptr), "Reset readback commands");
-                auto b = transition(targets[i].Get(), D3D12_RESOURCE_STATE_COMMON,
+                auto b = transition(targets[i].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                                     D3D12_RESOURCE_STATE_COPY_SOURCE);
                 commands->ResourceBarrier(1, &b);
                 D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
