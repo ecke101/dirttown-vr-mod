@@ -1,7 +1,9 @@
 #pragma once
 #include "game_math.hpp"
+#include "tool_belt.hpp"
 #include <d3dcompiler.h>
 #include <cwchar>
+#include <optional>
 
 namespace dtvr {
 inline constexpr unsigned hudWidth = 512, hudHeight = 136;
@@ -13,7 +15,8 @@ inline Matrix headsetHudProjection(const XrView& eye, const XrPosef& head) {
     return multiply(projection(eye.fov, .05f, 10.f), viewMatrix(eyeInHeadSpace(eye.pose, head)));
 }
 
-inline std::vector<uint32_t> eyeDistanceHudImage(float distance) {
+inline std::vector<uint32_t> headsetNoticeImage(std::optional<float> distance,
+                                                std::optional<ToolBeltView> tools = {}) {
     struct Bitmap {
         HDC dc = CreateCompatibleDC(nullptr);
         HBITMAP image = nullptr;
@@ -41,23 +44,46 @@ inline std::vector<uint32_t> eyeDistanceHudImage(float distance) {
     std::memset(pixels, 0, hudWidth * hudHeight * 4);
     SetBkMode(bitmap.dc, TRANSPARENT);
     SetTextColor(bitmap.dc, RGB(255, 255, 255));
-    auto text = [&](const wchar_t* caption, int size, int weight, int y, int height) {
+    auto text = [&](const wchar_t* caption, int size, int weight, int y, int height, int left = 12,
+                    int right = hudWidth - 12) {
         auto font = CreateFontW(-size, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
                                 ANTIALIASED_QUALITY, 0, L"Segoe UI");
         if (!font)
             throw std::runtime_error("Cannot create headset notification font");
         auto previous = SelectObject(bitmap.dc, font);
-        RECT bounds{12, y, (LONG)hudWidth - 12, y + height};
+        RECT bounds{left, y, right, y + height};
         DrawTextW(bitmap.dc, caption, -1, &bounds, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(bitmap.dc, previous);
         DeleteObject(font);
     };
-    const int hundredths = (int)std::lround(distance * 100);
-    wchar_t value[32];
-    std::swprintf(value, 32, L"%d.%02d\u00d7", hundredths / 100, hundredths % 100);
-    text(L"Eye distance", 21, FW_NORMAL, 12, 28);
-    text(value, 46, FW_BOLD, 37, 58);
-    text(L"Shift+F9  decrease   /   Shift+F10  increase", 17, FW_NORMAL, 105, 24);
+    int selected = 0, cellWidth = 0;
+    constexpr int rowStart = 16, rowTop = 79, rowBottom = 118;
+    if (tools) {
+        const auto* slots = toolSlots(*tools);
+        const int count = toolSlotCount(*tools);
+        cellWidth = (hudWidth - 2 * rowStart) / count;
+        selected = selectedToolSlot(*tools);
+        const auto& choice = slots[selected];
+        const auto* name = choice.alternate == tools->equipped && choice.alternateName
+                               ? choice.alternateName
+                               : choice.name;
+        text(name, 37, FW_BOLD, 12, 57);
+        for (int i = 0; i < count; ++i) {
+            const int left = rowStart + i * cellWidth;
+            text(slots[i].label ? slots[i].label : slots[i].name, tools->full ? 11 : 14,
+                 FW_SEMIBOLD, rowTop + 11, rowBottom - rowTop - 11, left + 4, left + cellWidth - 4);
+        }
+    } else if (distance) {
+        const int hundredths = (int)std::lround(*distance * 100);
+        wchar_t value[32];
+        std::swprintf(value, 32, L"%d.%02d\u00d7", hundredths / 100, hundredths % 100);
+        text(L"Eye distance", 21, FW_NORMAL, 12, 28);
+        text(value, 46, FW_BOLD, 37, 58);
+        text(L"Shift+F9  decrease   /   Shift+F10  increase", 17, FW_NORMAL, 105, 24);
+    } else {
+        text(L"Tasks", 22, FW_NORMAL, 24, 28);
+        text(L"No tasks on this site", 35, FW_BOLD, 58, 46);
+    }
     // GDI batches text operations; finish before reading the DIB on the CPU.
     GdiFlush();
     auto* mask = static_cast<const uint32_t*>(pixels);
@@ -71,11 +97,39 @@ inline std::vector<uint32_t> eyeDistanceHudImage(float distance) {
             const float dy =
                 std::max(std::abs(y + .5f - hudHeight / 2.f) - (hudHeight / 2.f - 18), 0.f);
             const float coverage = std::clamp(18.5f - std::sqrt(dx * dx + dy * dy), 0.f, 1.f);
-            const bool number = y >= 37 && y < 95;
-            const unsigned r = (unsigned)(24 + glyph * ((number ? 239 : 204) - 24));
-            const unsigned g = (unsigned)(30 + glyph * ((number ? 179 : 213) - 30));
-            const unsigned b = (unsigned)(32 + glyph * ((number ? 84 : 216) - 32));
-            result[index] = r | (g << 8) | (b << 16) | ((unsigned)(coverage * 235) << 24);
+            const bool row =
+                tools && y >= rowTop && y < rowBottom && x >= rowStart && x < hudWidth - rowStart;
+            const int slot = row ? (x - rowStart) / cellWidth : -1;
+            const bool cell = row && (x - rowStart) % cellWidth >= 2 &&
+                              (x - rowStart) % cellWidth < (unsigned)cellWidth - 2;
+            const bool highlight = cell && slot == selected;
+            const bool accent = !tools && distance && y >= 37 && y < 95;
+            const auto ink = [glyph](unsigned background, unsigned foreground) {
+                return (unsigned)((1 - glyph) * background + glyph * foreground);
+            };
+            const unsigned r = ink(highlight ? 239
+                                   : cell    ? 43
+                                             : 24,
+                                   highlight ? 27
+                                   : accent  ? 239
+                                   : tools   ? 237
+                                             : 204);
+            const unsigned g = ink(highlight ? 180
+                                   : cell    ? 49
+                                             : 30,
+                                   highlight ? 24
+                                   : accent  ? 179
+                                   : tools   ? 230
+                                             : 213);
+            const unsigned b = ink(highlight ? 87
+                                   : cell    ? 49
+                                             : 32,
+                                   highlight ? 19
+                                   : accent  ? 84
+                                   : tools   ? 213
+                                             : 216);
+            const unsigned alpha = (unsigned)(coverage * (tools ? 244 : 235));
+            result[index] = r | (g << 8) | (b << 16) | (alpha << 24);
         }
     return result;
 }
@@ -84,7 +138,9 @@ class HeadsetHud {
     ComPtr<ID3D12Resource> texture, upload;
     ComPtr<ID3D12PipelineState> pipeline;
     void* mapped = nullptr;
-    bool dirty = false, uploaded = false;
+    bool noticeChanged = false, uploaded = false;
+    std::optional<float> distance;
+    std::optional<ToolBeltView> paintedBelt;
     ULONGLONG visibleUntil = 0;
 
   public:
@@ -122,7 +178,7 @@ struct Vertex {float4 p:SV_Position;float2 uv:TEXCOORD;};
 Vertex vs(uint id:SV_VertexID) {
     const float2 points[6]={float2(0,0),float2(1,0),float2(0,1),float2(0,1),float2(1,0),float2(1,1)};
     Vertex v;v.uv=points[id];
-    v.p=mul(viewProjection,float4((v.uv.x-.5)*.64,-.32+(.5-v.uv.y)*.17,-1.5,1));return v;
+    v.p=mul(viewProjection,float4((v.uv.x-.5)*fade.z,fade.y+(.5-v.uv.y)*fade.w,-1.5,1));return v;
 }
 float4 ps(Vertex v):SV_Target {
     float4 colour=image.SampleLevel(imageSampler,v.uv,0);
@@ -159,15 +215,21 @@ float4 ps(Vertex v):SV_Target {
     ID3D12Resource* image() const {
         return texture.Get();
     }
-    void showEyeDistance(float distance) {
-        const auto pixels = eyeDistanceHudImage(distance);
-        std::memcpy(mapped, pixels.data(), pixels.size() * sizeof(uint32_t));
-        dirty = true;
+    void show(std::optional<float> value) {
+        distance = value;
+        noticeChanged = true;
         visibleUntil = GetTickCount64() + 4000;
     }
-    void uploadIfChanged(ID3D12GraphicsCommandList* commands) {
-        if (!dirty)
+    void uploadIfChanged(ID3D12GraphicsCommandList* commands,
+                         std::optional<ToolBeltView> tools = {}) {
+        if (!tools && GetTickCount64() >= visibleUntil) {
+            paintedBelt.reset();
             return;
+        }
+        if (tools == paintedBelt && (tools || !noticeChanged))
+            return;
+        const auto pixels = headsetNoticeImage(distance, tools);
+        std::memcpy(mapped, pixels.data(), pixels.size() * sizeof(uint32_t));
         if (uploaded) {
             auto barrier = transition(texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                       D3D12_RESOURCE_STATE_COPY_DEST);
@@ -185,18 +247,22 @@ float4 ps(Vertex v):SV_Target {
                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         commands->ResourceBarrier(1, &barrier);
         uploaded = true;
-        dirty = false;
+        paintedBelt = tools;
+        if (!tools)
+            noticeChanged = false;
     }
     void draw(ID3D12GraphicsCommandList* commands, D3D12_GPU_DESCRIPTOR_HANDLE image,
               const XrView& eye, const XrPosef& head) {
         const auto now = GetTickCount64();
-        if (!uploaded || now >= visibleUntil)
+        if (!uploaded || (!paintedBelt && now >= visibleUntil))
             return;
         struct Constants {
             Matrix viewProjection;
             std::array<float, 4> fade;
         } constants{headsetHudProjection(eye, head),
-                    {std::min(1.f, (visibleUntil - now) / 400.f), 0, 0, 0}};
+                    paintedBelt ? std::array<float, 4>{1.f, -.31f, 1.04f, .276f}
+                                : std::array<float, 4>{std::min(1.f, (visibleUntil - now) / 400.f),
+                                                       distance ? -.32f : 0.f, .64f, .17f}};
         static_assert(sizeof(constants) == 80);
         commands->SetPipelineState(pipeline.Get());
         commands->SetGraphicsRootDescriptorTable(0, image);

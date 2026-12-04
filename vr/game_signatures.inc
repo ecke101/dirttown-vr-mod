@@ -49,6 +49,28 @@ inline constexpr CodeSignature sdlPopulateCode{19751,
     "MDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMD"
     "EMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMDEMEHEHEHEHEHJ"};
 
+inline constexpr CodeSignature drawUiCode{1180,
+    "8c101c6612dd5a61c942c9387df1965292c6d8db48622e80dff69ab78f43d8c3",
+    "///Ba/N/W/E////f/Fr/d//c"};
+
+inline constexpr CodeSignature uiNewFrameCode{4623,
+    "16cf33f440feee089f813c14480d8fd01c1a14f3814c0b7820f3bf517863215e",
+    "mKIUEW/fHBJm/GuKIbRDpBHUNBEK/jO/N8jI1QDIGIGIGIGEh/iWyWyWyWyWvWlWyWyWyWyWyUjdoUjRoUoWyUkERuVk"
+    "ERuVkEUuVkERuVkERuVkERuVkERuVkEhu6IJIzILMJSNNccbN+3aJDDBS///I/FKQBE"};
+
+inline constexpr CodeSignature syncUiScaleCode{187,
+    "dfa6dd7cee2ac5bd9982efe9f2f5b81e5f7961b102d323c8c182abc208e65e92",
+    "LDIMVElOXO"};
+
+inline constexpr CodeSignature setUiScaleCode{151,
+    "d59d5e30e737dea0ce32132016bda29ece5cd9082b61355509e4ebcef97cb9ab",
+    "PJXMKOHBP"};
+
+inline constexpr CodeSignature finalizeUiCode{4629,
+    "411bdfcd0c3dd22b68f39c2f7b80fb2b307f71f7058b019489f6baf130ea849a",
+    "eJ/vi///vEG//XIwED//cFD/dD/////x/Y/4GL//YF/DOEG//QF/c/d///amJXlbXow/ko///d/QVESVErErE/G4HG//"
+    "JDaXnhwG/G/P3R//Ks2D/PlIlN"};
+
 inline constexpr CodeSignature demoRenderCode{42715,
     "bdffd9aedb7e3f72efdf6fe50101b5ff0be36d8d3597d76e686bff65ece128cf",
     "S/////N/3EFXpEo/viK//QZEXIJ//EFUzENV/cHPPMM/Cg/F/2/W/z/////0//c////8//zpr//l////////Uuj/////"
@@ -94,6 +116,29 @@ inline constexpr CodeSignature demoPlay2Code{854,
 inline constexpr CodeSignature demoTargetsCode{653,
     "4317894c6b399fcba3ed033265d229fa8226b64d38a775a550c8f3fb297017b7",
     "/32Y/DXfX/k+pqDEG"};
+
+inline constexpr CodeSignature demoPlayUiCode{51554,
+    "114c5275c531a1b5d75edbbe913288aa3a79987652e0ec62c678a0d2e3ee007e",
+    "S//KJBXju4RdvU/cT9aJEyVNNNNNNN////94Er///iM/////////YEUE///////////////////////////////a////"
+    "//////////////Y//////////////////////////Tc//I/3/////YZN/QETDBBaEVikSZMqa////3/Cc///PM/////K"
+    "IP////PcSPWJn//eVMN//F//rM/R1ymOZ///StGDNLDF///////////////sSX//H/fBx+ELat2//mlkMZdEQaNOOH/Y"
+    "/A///////haS/62Nb//U/IcS//wVW/sn7aNq///OoJsJv7g/B/2/S/Evh/faKbPHXHXH/Z/GHSHl2ZEi////euEyUETa"
+    "eUEOaSEdLEE//////G//raS/QZ4BELEQBS/JX/BEKWEe1EKWEo/////v/////MaWJMBE2EK/N4ExfVmfI0//fh/z/hqJ"
+    "BjBZZBkBtm//Y/ZciHrULcSNp/ahC/i/ZcPsU////dh4H/AnE/cJUBPnE3K8/G/WJBNBHBUo///g/O/QoKDNBqBMB/q/"
+    "/ewRIYHK4//JYM/////YxPKcR//K/JDc//npEDEHaE//G9Z/ls///6/////////oKTa/PaN/pEKr/9NDG////LgNT7/b"
+    "h/iVi/RVNMN4EEd/L/T///BSVhrE/YGlUELELEEan/H7EEMEPN/uaI3ooloo/kxb/6jjgjj/fjj2jj///qN/cGNB/eBp"
+    "vEME/2DS6MMEEt/bbQDBR/QDBR0HjuvOUMH//WS//KMPMEHEL/r0NcSNx/EdLEMEcJ//wEJ/nSLX/NHl//LeQavj/DuY"
+    "jLJk+pHHdDGIEMel///gELBPa2vT//dVDaULUU/dliVUhUEEZYdn52bbbUYERO/k0n/EXOUBXLDBHSnnE1/XnTTJV/4Q"
+    "XPFHOP/DJMcRwJJEQJZqlzlZRJSRRJRJZZJJJJJJJJJphJerJIJJJJZJJE/1/YQ/RWJsaEO/JEIEt/zjjpjj/V///uE/"
+    "ApxpjohSB7bJ////GJ3WDXHDEHMEEJ/pJIEEMEbga//N/BZU1y1YYfREME//AkEIGIhV//+OM/DlsnM////Qo/JM2/zM"
+    "//bM//m//2yaOQM2jjYg/R/LDXHDEHHEEJLJRPJ/4/tp/BJ/IueKB/exv9/HoM/PX/NeJv//Ph/N//lmXJ/aJJEDEHED"
+    "BOkJTTTQDNBJuJkTInEOJ//TRL/CEM/cJ///feTXiQ0N1///WUBSMOhBSLJIJqDGHMEERZSMEyEMez///NSychV/////"
+    "///4M/U/Ekb/Gb/WBKBcZBZ/MS9ZQjYT/7HHm//uXbJiBYJ////tr/LE///////////fBGi/+/tMJJJJaJJJJJJJJJJJ"
+    "JJJIJJaJEE1MMyDR0N5JwZQaMEnPPJv/r//n/K"};
+
+inline constexpr CodeSignature demoSelectToolCode{359,
+    "10aaf5af5a8bf2ced4abed5cf84883c3233b40ca87c00172403ede8c08ce71ac",
+    "/o//eTG"};
 
 inline constexpr CodeSignature fullRenderCode{61012,
     "6d63d03590ecbd879925007adb862cf80c453605b74fa71e987bedea7fed8800",
@@ -162,6 +207,44 @@ inline constexpr CodeSignature fullDozerLookupCode{1075,
     "8a4e29a4ff8c8a6582818e7232d2d2e12067dfa5e3183dd852a45c7bf2d45c3b",
     "//UH/////////////U"};
 
+inline constexpr CodeSignature fullPlayUiCode{84809,
+    "6ea97a62150ca05d421632acefb64055f4b0f0437518c246f4cd858d000b1661",
+    "S//KJJBXRQJg/PTJD/PTYI//8a/Ou/EYTM0i/EYmPI//8JWLdRevT/hM+bJ/TffYYVNNNN/////j/ZEt///E/////8/u"
+    "l////////////////////////////////////////////////////////////////vEFE//////////////////C////"
+    "////////////////////////////////////0///6//yD//5/6TJ/////wE///FMQgv68RYBUTDBBSUaEVi/OVBHEMEB"
+    "///xG/oo/xhZ/f/z9PyZLGMjBeio3Zl/qNnU////YhmiRRi/Gg//t/C/Qhij///////////GJ//C////4cqU//o/////"
+    "/T/iGDOLDF/nMPWJn/H/AQJ/j/IJ//BJSY/3Vh////JRNDGQPtZLGMjBfamayRcbai/b/xB//nB/U/DEJaMENZ//KxQ3"
+    "/SjB//I/1/5rlcRZZEQaSOOHJU3///1M//j//1yu/0//ms2jNla//5oJtJ/h6h/G/T/c//MxIO/QEm461w/obKkQHTHY"
+    "H/WwoVWW//bHTHYHu/MREdMrXI/////CrWE8UBHLEmUBHLEJEdLE//////5///ZXN/H/////////////////////////"
+    "XdBg/8H/////jOi9ZE/j//kHJ0L///K/uMBdIBdIBiMBdIBdIBiMBdIBdIBiMB/O1MB/B3JUI/hJEETBqZ/3ZE1E/HfE"
+    "bLIw3hX/fmKMQ/LB/PJBlB/IaBghHB/lpEMEJMc+nM/BKMNJMN2u1Vhze6v//9P/N/T//GKMBu7W/VJEMEJBPnE9iCbI"
+    "Hb///nEk/oi1RfJBNBIB/J/ucT/T/Li0O/XKDOB/SElw/CWm/mPa/lDvBlB//Z/G/Oc//0m/IYJZ/Z5//c2dR//Pe944"
+    "1/nG/KMK/dV////122i22/q3c/zxx3xx/pxx8xx////VNyEQEJ9/B///6afm//DRBO/aEKkNShNu6//y///s////B///"
+    "//////saWJMBrN//I/////////o/bf////bLI/AxeRJ/caJ/b/Df//0J//dWZ//XtHZfUHL/nLEME/R//HSINKVqVxt/"
+    "/kRFduMN3EEBrnn//J///M/VbLhQtmLI/MZE//I77BHEMEopEevSBHLEJ/lehi//J2KMxkQIxZ/6wMUJwkdIBOD/xMHb"
+    "KksoCaX/M/G//u/IE/o/N////QMBx9z///u2LHhi/KBMLB////hLJ0VK5///////3h3qXY4/q/yWPb/LB/cWkffXB/TB"
+    "MbTJDJKGEZUGMP//////y/G27///dbXB2jEMEB1Bf3E///3DN/GZcSNieBdVQHIDEBGETWhJsK/G/NDaxMMEEJdQBMDE"
+    "KR/IBMDEKLJW/JCgSDhIB/a/G/M35J/tJEMEJM///a/XQ/PYELBPi31T/H//PVDaULULULU//HurVPmUJEdBSN//NdEM"
+    "EBMJJMVDhRJRBhJJEgZJZJJJJJjaJ1wZJZRJiwJJOOJJJJJJJJRZZye2iJgrJIJJJJZJJJJxeen/K3hjWaeELSG///rf"
+    "T/jBM/YO/7IB//////rJKTGnE///o///MM/SgBDBMBqSKDOBdnEnlB3RiBxEMEf61B//ViXW/pEnTIdEMEB+EMENTGLR"
+    "DVmJERJB/mz6qM////nu0/P/a/re//HscOTM/Fx2jl2/d/W/OXDRMEf/AK3aLKEoEJYEG/KM//pvbU/JIEZEc//t/lBD"
+    "EDEKLJf510RBIEZEagBSMiSBiJJ/////uEZEIEZEIEZEMaQBMPUEJ/REUEqWBMEJIEZE/OWmJYw89NJBRT2N5ZdO/Jmr"
+    "4xx3xx3xxuxx//Rx2/h/62njzx23x2/qEZERmIOyEUEhpLL/flFU+BIE//QLIJ///YZgOV9ZTE/JT//t///YrE/jMMJJ"
+    "JEcJOXJEDBHHEDBQDOBJyOhTPgBMBXi/+/7XUrEZ/FN/X///JaJndzaJrvNJ////E4EZEL//M/ZMaU///MBHbO/CxOLO"
+    "88ROVGE/OEUE4HBMHUEJ1gEJKkFsNSfUI0////eRYJldJ/KjViRR/CJXHfEN/nz2J7dJRJ9E0M/dn2iUXg/jlJJ0OM/c"
+    "ynb/k//Lq////vJ/9TDLF/SjBy/SUTVh//W/KBXaBTEHEJJEOJmHIDBHEME/Ja//HfQu/DXI6/s//oXJ////7//XJ///"
+    "DpfBpUDn1//kJ///////cJZTUZZJZJJJJJJZJaJJJJJJJJJJJJJJJJJIJJaJJJRJJEEMRU/GJvPJJiPbZkBGZIB6ZzOT"
+    "JUGdJBPIBHIBDBWVBq/Z/IEo/IBVwJPO/EEfkZXtBPjXKBN//B9EPaBKR"};
+
+inline constexpr CodeSignature fullTaskWidgetCode{2936,
+    "90fe19f615c041cb2aa00dddffbad119c346437e981613814ed6ea2e99688332",
+    "///BBEFE/BnKLBMRLBGdOF/hBPJLJB/IHEb///CKMWUJK/DY/L0YfgFEJKHUBGGBMGJBaBJbZZZZZZBdQWJJ/wTJDLMZ"
+    "JJJLJVTJDLMZJJJVTJDLMZJJJUJJJJJEsWJJp/0"};
+
+inline constexpr CodeSignature fullSelectToolCode{1411,
+    "31a992548640e0e7f2f590222c61506720b9b094ead341adc5a279c7d15ea054",
+    "QqcNBe5/ZE+/ISEJBZ/Sj5cESDIPE6/aEzBbEGOBQnEjDBWIE/IEdB"};
+
 inline constexpr CodeSignature sdlAttachVirtualJoystickWrapper{78,
     "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
     "LBCGBLJC"};
@@ -169,6 +252,23 @@ inline constexpr CodeSignature sdlAttachVirtualJoystickWrapper{78,
 inline constexpr CodeSignature sdlAttachVirtualJoystickImpl{200,
     "e0672a54b6b8a3b233cdcce028d903073c8603e2837f290f2e4c2beb69e680f8",
     "RBDBIBFCEFDJBTBHEDBGFE"};
+
+inline constexpr CodeSignature sdlBeginGPURenderPassWrapper{94,
+    "8ac84dae9e05d3c0df1b7846e5b30288b2358beeb7fe557c65db0cf55c47990b",
+    "OKCGBXBC"};
+
+inline constexpr CodeSignature sdlBeginGPURenderPassImpl{1407,
+    "9e0d2f82143c6b192f6998ed8d9cda66d921843e8b446171e2443b32c8ba45e0",
+    "////tDDB////NDDBTDBmDDBTBVDDBZDDBZDDBZDIBkDDBTDDBTDDBTDDBNDB/uDDBTDDBTDDBTDDB"};
+
+inline constexpr CodeSignature sdlCreateGPUTextureWrapper{78,
+    "e77f47ce9164d7ccc872af0174d9e01aa44ad851ed70b013c0cf3df1cf4b3c42",
+    "MECGBPBC"};
+
+inline constexpr CodeSignature sdlCreateGPUTextureImpl{2253,
+    "edc18355cc6b8018dcebec171bb4f5be59dc169052fe24c729b960ff6b852685",
+    "/UDDBfDDBmDDB0DDB1DDByDDB/GJGBYRGBc//JDDBhDDBpDDBrDDBeDDBfJGBeRGBdDDBmDDBoDDBfJGBbfL1DDBeDDB"
+    "dJGBbRGBcLVGB///6BPDBZDDBuLI"};
 
 inline constexpr CodeSignature sdlDetachVirtualJoystickWrapper{78,
     "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
@@ -178,6 +278,14 @@ inline constexpr CodeSignature sdlDetachVirtualJoystickImpl{200,
     "32e4a68c9d200f4d6df70505d57b43d6fa9f01b5c27583368d334fda225a4728",
     "QBDBIBECEFDJBVBHEDBGFE"};
 
+inline constexpr CodeSignature sdlEndGPURenderPassWrapper{78,
+    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
+    "LBCGBLJC"};
+
+inline constexpr CodeSignature sdlEndGPURenderPassImpl{233,
+    "66ca4be2ae7288d4601e349fcf2624c431ca3a5c12c50847453a1ed888049d66",
+    "//rDDBTDH"};
+
 inline constexpr CodeSignature sdlGetErrorWrapper{70,
     "4623603f20206ea0778b31c36ccc0ae58c2f85b224c002d1cd5647a833764b02",
     "HBCGBIIC"};
@@ -186,6 +294,22 @@ inline constexpr CodeSignature sdlGetErrorImpl{92,
     "6d509eaa1dcb9186d287c5853acb53dfa10068d3238cd02fee4d5a16d10fdf93",
     "HeDf"};
 
+inline constexpr CodeSignature sdlGetGPUDeviceDriverWrapper{78,
+    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
+    "LBCGBLJC"};
+
+inline constexpr CodeSignature sdlGetGPUDeviceDriverImpl{40,
+    "1c7aff63b0b79330614a15f2b74a255a70130a3c106cfcecc690341353d1ae07",
+    "bB"};
+
+inline constexpr CodeSignature sdlGetGPUSwapchainTextureFormatWrapper{78,
+    "e77f47ce9164d7ccc872af0174d9e01aa44ad851ed70b013c0cf3df1cf4b3c42",
+    "MECGBPBC"};
+
+inline constexpr CodeSignature sdlGetGPUSwapchainTextureFormatImpl{93,
+    "169ab6b84e3a50f3f2d8494a47f1b07d1adfe78d6128f7caa9634de948f3e17a",
+    "zBPDB"};
+
 inline constexpr CodeSignature sdlGetKeyboardStateWrapper{78,
     "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
     "LBCGBLJC"};
@@ -193,6 +317,22 @@ inline constexpr CodeSignature sdlGetKeyboardStateWrapper{78,
 inline constexpr CodeSignature sdlGetKeyboardStateImpl{19,
     "25ef12765310bcefe2c61ad477725922186ff1b299c61fd9985646bb54b36a15",
     "O"};
+
+inline constexpr CodeSignature sdlGetWindowIDWrapper{78,
+    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
+    "LBCGBLJC"};
+
+inline constexpr CodeSignature sdlGetWindowIDImpl{112,
+    "6282c9da4aee9db3527475aaa774270ecfc95220bbf8e4cef21ccaaf3d018951",
+    "HLhMBPB"};
+
+inline constexpr CodeSignature sdlGetWindowSizeWrapper{94,
+    "624fa9399da356844c60f15c9fc84f07d389cb2b6045f876fa730c609a0a93cb",
+    "NHCGBTJC"};
+
+inline constexpr CodeSignature sdlGetWindowSizeImpl{160,
+    "71d6d5f7b495d1b6bad4b14b28480c1d4f14fc0c579bdfb5d61160fe69032e59",
+    "HO/BWBTB"};
 
 inline constexpr CodeSignature sdlIsGamepadWrapper{78,
     "ad9485c999a8239d9f8fde9a47e30545411fdce6892d37d5708014076e9479e8",
@@ -211,6 +351,22 @@ inline constexpr CodeSignature sdlOpenJoystickImpl{3053,
     "bBDBIBCM4qFDNBrBCFDNDSbRDzSlRRR/eHCQ/////hHcVNVBkE1/lS/HBSBLdVBSL/SLt/EGBDNUdE/MUBLEDBGFEIL/"
     "KJeBS/SL3IIEoPn/HBLEDBGFGRE+igOIMMEPGU"};
 
+inline constexpr CodeSignature sdlPushEventWrapper{78,
+    "ee0c543ded2b4a0018143d8f5c37f65b689ff0d4ec894d0a9c6135bf20e3b1cd",
+    "LBCGBLJC"};
+
+inline constexpr CodeSignature sdlPushEventImpl{239,
+    "1a8bda3f0bd4dcff38773c2a2e20b19fbb763d8cae8db3ae98569449300a95f7",
+    "eBNBDNDDWMckMB"};
+
+inline constexpr CodeSignature sdlReleaseGPUTextureWrapper{78,
+    "e77f47ce9164d7ccc872af0174d9e01aa44ad851ed70b013c0cf3df1cf4b3c42",
+    "MECGBPBC"};
+
+inline constexpr CodeSignature sdlReleaseGPUTextureImpl{52,
+    "da72bd9bc3c00aa86bce0ba85653c1d919ba762b3b3012b4e75b3f55d06cc973",
+    "rB"};
+
 inline constexpr CodeSignature sdlSetJoystickVirtualAxisWrapper{94,
     "a85850b676249d103aed909f229a7f191c27612597549a1bc52d45af1d77a9e5",
     "NGCGBTKC"};
@@ -227,22 +383,50 @@ inline constexpr CodeSignature sdlSetJoystickVirtualButtonImpl{477,
     "c1145b8388f9d3ae5d1a45661cc6857244979b535d8dc668f0a19adda7cc41a7",
     "QJDBIBCJcEFDNBaHDBCFDJBXDVBPBLEDBGFERGDBGFE"};
 
+inline constexpr CodeSignature sdlWaitAndAcquireGPUSwapchainTextureWrapper{110,
+    "44f7f081552bc41101e82890ada3ebf3b975b845753746b8e303a9df91380073",
+    "VKCGBeDC"};
+
+inline constexpr CodeSignature sdlWaitAndAcquireGPUSwapchainTextureImpl{345,
+    "3fd333ad60768c26eeaabff5ca0cdd45211d9620d8051a774199900ce8a6a4c2",
+    "//rDIBkDDBjDGLM"};
+
 inline constexpr SdlApiSignature sdlApis[]{
     {"SDL_AttachVirtualJoystick", SdlSlot::AttachVirtualJoystick, 0x34, 0x41, 0x21f, 0x236, true,
      sdlAttachVirtualJoystickWrapper, sdlAttachVirtualJoystickImpl},
+    {"SDL_BeginGPURenderPass", SdlSlot::BeginGPURenderPass, 0x4c, 0x51, 0x25d, 0x274, true,
+     sdlBeginGPURenderPassWrapper, sdlBeginGPURenderPassImpl},
+    {"SDL_CreateGPUTexture", SdlSlot::CreateGPUTexture, 0x3c, 0x41, 0x69a, 0x6b1, true,
+     sdlCreateGPUTextureWrapper, sdlCreateGPUTextureImpl},
     {"SDL_DetachVirtualJoystick", SdlSlot::DetachVirtualJoystick, 0x32, 0x41, 0x8d8, 0x999, false,
      sdlDetachVirtualJoystickWrapper, sdlDetachVirtualJoystickImpl},
+    {"SDL_EndGPURenderPass", SdlSlot::EndGPURenderPass, 0x34, 0x41, 0xab8, 0xacf, true,
+     sdlEndGPURenderPassWrapper, sdlEndGPURenderPassImpl},
     {"SDL_GetError", SdlSlot::GetError, 0x2d, 0x39, 0x123a, 0x1251, true,
      sdlGetErrorWrapper, sdlGetErrorImpl},
+    {"SDL_GetGPUDeviceDriver", SdlSlot::GetGPUDeviceDriver, 0x34, 0x41, 0x1297, 0x12ae, true,
+     sdlGetGPUDeviceDriverWrapper, sdlGetGPUDeviceDriverImpl},
+    {"SDL_GetGPUSwapchainTextureFormat", SdlSlot::GetGPUSwapchainTextureFormat, 0x3c, 0x41, 0x120c, 0x12cd, false,
+     sdlGetGPUSwapchainTextureFormatWrapper, sdlGetGPUSwapchainTextureFormatImpl},
     {"SDL_GetKeyboardState", SdlSlot::GetKeyboardState, 0x34, 0x41, 0x17fb, 0x18bc, false,
      sdlGetKeyboardStateWrapper, sdlGetKeyboardStateImpl},
+    {"SDL_GetWindowID", SdlSlot::GetWindowID, 0x34, 0x41, 0x215d, 0x2174, true,
+     sdlGetWindowIDWrapper, sdlGetWindowIDImpl},
+    {"SDL_GetWindowSize", SdlSlot::GetWindowSize, 0x44, 0x51, 0x2236, 0x224d, true,
+     sdlGetWindowSizeWrapper, sdlGetWindowSizeImpl},
     {"SDL_IsGamepad", SdlSlot::IsGamepad, 0x32, 0x41, 0x253d, 0x2554, true,
      sdlIsGamepadWrapper, sdlIsGamepadImpl},
     {"SDL_OpenJoystick", SdlSlot::OpenJoystick, 0x32, 0x41, 0x27f7, 0x28b8, false,
      sdlOpenJoystickWrapper, sdlOpenJoystickImpl},
+    {"SDL_PushEvent", SdlSlot::PushEvent, 0x34, 0x41, 0x29b8, 0x29cf, true,
+     sdlPushEventWrapper, sdlPushEventImpl},
+    {"SDL_ReleaseGPUTexture", SdlSlot::ReleaseGPUTexture, 0x3c, 0x41, 0x2c05, 0x2c1c, true,
+     sdlReleaseGPUTextureWrapper, sdlReleaseGPUTextureImpl},
     {"SDL_SetJoystickVirtualAxis", SdlSlot::SetJoystickVirtualAxis, 0x43, 0x51, 0x31a7, 0x3268, false,
      sdlSetJoystickVirtualAxisWrapper, sdlSetJoystickVirtualAxisImpl},
     {"SDL_SetJoystickVirtualButton", SdlSlot::SetJoystickVirtualButton, 0x43, 0x51, 0x31c6, 0x3287, false,
-     sdlSetJoystickVirtualButtonWrapper, sdlSetJoystickVirtualButtonImpl}};
+     sdlSetJoystickVirtualButtonWrapper, sdlSetJoystickVirtualButtonImpl},
+    {"SDL_WaitAndAcquireGPUSwapchainTexture", SdlSlot::WaitAndAcquireGPUSwapchainTexture, 0x5a, 0x61, 0x4953, 0x496a, true,
+     sdlWaitAndAcquireGPUSwapchainTextureWrapper, sdlWaitAndAcquireGPUSwapchainTextureImpl}};
 
 } // namespace dtvr

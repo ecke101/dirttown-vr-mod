@@ -2,6 +2,8 @@
 #include "controller_mapping.hpp"
 #include "eye_distance.hpp"
 #include "headset_hud.hpp"
+#include "headset_ui.hpp"
+#include "game_ui.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -9,6 +11,99 @@ namespace {
 void require(bool condition, const char* message) {
     if (!condition)
         throw std::runtime_error(message);
+}
+void verifyHeadsetUi() {
+    using namespace dtvr;
+    const XrPosef head{{0, 0, 0, 1}, {0, 1.65f, 0}};
+    Eye target;
+    target.width = 2560;
+    target.height = 1600;
+    const auto panel = panelLayout(menuPanelPose(head), target, 3840, 2160, true);
+    require(panel.pixels.width == 2560 && panel.pixels.height == 1440,
+            "The menu panel changed the window aspect ratio");
+    XrPosef pointer = head;
+    pointer.position.y = panel.pose.position.y;
+    auto hit = hitPanel(pointer, panel);
+    require(hit && std::abs(hit->x - .5f) < 1e-5f && std::abs(hit->y - .5f) < 1e-5f,
+            "The controller ray missed the panel center");
+    pointer.position.x += panel.size.width / 2;
+    require(!hitPanel(pointer, panel), "Panel decoration accepted a game click");
+    pointer.position = panel.pose.position;
+    pointer.position.z -= .1f;
+    require(!hitPanel(pointer, panel), "The controller ray accepted a hit from behind");
+    require(headsetUiScale(3840, 2160, 1.f) == 2.5f && headsetUiScale(1920, 1080, 2.f) == 2.f,
+            "VR UI scaling failed to enlarge small controls or preserve larger native settings");
+    ControllerInput input;
+    ControllerSettings settings;
+    input.focused = input.hands[0].active = input.hands[1].active = true;
+    input.hands[0].grip = 1.f;
+    require(!taskShortcut(input, settings), "Gripping alone revealed the gameplay HUD");
+    input.hands[1].primary = true;
+    require(taskShortcut(input, settings), "The two-hand gesture did not reveal the gameplay HUD");
+    settings.swapHands = true;
+    require(!taskShortcut(input, settings), "HUD gesture used the wrong hands");
+    std::swap(input.hands[0], input.hands[1]);
+    require(taskShortcut(input, settings), "HUD gesture did not follow hand swapping");
+    input.focused = false;
+    require(!taskShortcut(input, settings), "HUD gesture stayed active after focus loss");
+    const uint8_t pinned[] = {0, 1, 0}, unpinned[] = {0, 0, 0};
+    uint8_t fallback[3]{};
+    const auto selected = taskCardSelection({pinned, pinned + 3, pinned + 3}, fallback, 3);
+    require(selected.first == pinned, "The task card ignored the native pinned jobs");
+    const auto all = taskCardSelection({unpinned, unpinned + 3, unpinned + 3}, fallback, 3);
+    require(all.first == fallback && jobVectorSize(all, 1, 3) == 3 &&
+                std::all_of(all.first, all.last,
+                            [](uint8_t v) {
+                                return v == 1;
+                            }),
+            "The task card treated an unpinned site as empty");
+}
+void verifyToolBelt() {
+    using namespace dtvr;
+    ToolBeltControl belt;
+    ControllerInput input;
+    ControllerSettings settings;
+    auto& right = input.hands[1];
+    input.focused = right.active = true;
+    PadState pad;
+    const auto sample = [&](bool onFoot = true) {
+        pad = mapControllers(input, settings);
+        return belt.update(input, settings, onFoot, pad);
+    };
+    right.grip = .9f;
+    right.x = .9f;
+    require(sample(false) == 0 && !belt.visible() && pad.buttons[10] && pad.axes[2],
+            "The tool belt changed vehicle controls");
+    require(sample() == 0 && belt.visible() && !pad.buttons[10] && !pad.axes[2],
+            "Opening the belt with the stick deflected changed tools or moved the camera");
+    right.x = 0.f;
+    require(sample() == 0, "A centered stick changed tools");
+    right.x = .8f;
+    require(sample() == 1 && sample() == 0, "A held right flick must advance the belt once");
+    right.x = -.8f;
+    require(sample() == 0, "Crossing sides before recentering changed tools");
+    right.x = 0.f;
+    require(sample() == 0, "Recentering changed tools");
+    right.x = -.8f;
+    require(sample() == -1, "A left flick did not select the previous tool");
+    right.grip = 0.f;
+    require(sample() == 0 && !belt.visible() && !pad.axes[2],
+            "Grip release moved the camera before recentering");
+    right.x = 0.f;
+    require(sample() == 0, "Recentering after grip release changed tools");
+    right.x = .9f;
+    require(sample() == 0 && pad.axes[2], "Grip release did not restore camera input");
+    settings.swapHands = true;
+    input.hands[0].active = true;
+    input.hands[0].grip = .9f;
+    require(sample() == 0 && belt.visible(), "The tool belt did not follow hand swapping");
+    input.focused = false;
+    require(sample() == 0 && !belt.visible(), "Focus loss left the tool belt open");
+    require(nextTool({true, 0}, 1) == 3 && nextTool({true, 0}, -1) == 2 &&
+                nextTool({true, 7}, 1) == 5 && nextTool({true, 6}, -1) == 4,
+            "The full game did not cycle tools in belt order");
+    require(nextTool({false, 0}, -1) == 4 && nextTool({false, 4}, 1) == 0,
+            "The demo belt did not wrap between its first and last tools");
 }
 void verifyTrackingOrigin() {
     using namespace dtvr;
@@ -183,8 +278,8 @@ void verifyEyeDistance() {
                              .068f * scale) < 1e-5f,
                     "Eye separation did not scale from the runtime baseline");
         }
-    const auto label = eyeDistanceHudImage(1.2f);
-    const auto other = eyeDistanceHudImage(.5f);
+    const auto label = headsetNoticeImage(1.2f);
+    const auto other = headsetNoticeImage(.5f);
     require(label != other && label[0] == (label[0] & 0x00ffffff) &&
                 (label[(hudHeight / 2) * hudWidth + hudWidth / 2] >> 24) == 235,
             "Headset scale label did not render its value and rounded panel");
@@ -201,6 +296,8 @@ int main() {
         dtvr::verifyControllerMapping();
         verifyTrackingOrigin();
         verifyEyeDistance();
+        verifyHeadsetUi();
+        verifyToolBelt();
         std::puts(
             "PASS: eye projection/culling, tracking origin recovery, eye-distance controls/HUD, view routing and controller mapping");
         return 0;

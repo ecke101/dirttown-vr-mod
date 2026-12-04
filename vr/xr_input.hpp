@@ -9,9 +9,10 @@ class XrInput {
     XrBridge* bridge = nullptr;
     XrActionSet actionSet = XR_NULL_HANDLE;
     XrAction stick{}, trigger{}, grip{}, gripClick{}, primary{}, secondary{}, click{}, menu{},
-        axisTouch{};
+        axisTouch{}, aim{};
     std::wstring controlsFile;
     std::array<XrPath, 2> hands{}, profiles{};
+    std::array<XrSpace, 2> aimSpaces{};
 #define DT_INPUT_FUNCTIONS(F)                                                                      \
     F(xrStringToPath)                                                                              \
     F(xrPathToString)                                                                              \
@@ -24,6 +25,8 @@ class XrInput {
     F(xrGetActionStateBoolean)                                                                     \
     F(xrGetActionStateFloat)                                                                       \
     F(xrGetActionStateVector2f)                                                                    \
+    F(xrGetActionStatePose)                                                                        \
+    F(xrCreateActionSpace)                                                                         \
     F(xrGetCurrentInteractionProfile)
 #define DT_INPUT_FIELD(name) PFN_##name name = nullptr;
     DT_INPUT_FUNCTIONS(DT_INPUT_FIELD)
@@ -85,6 +88,7 @@ class XrInput {
         create(secondary, XR_ACTION_TYPE_BOOLEAN_INPUT, "secondary", "B or Y");
         create(click, XR_ACTION_TYPE_BOOLEAN_INPUT, "stick_click", "Thumbstick click");
         create(menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu");
+        create(aim, XR_ACTION_TYPE_POSE_INPUT, "menu_aim", "Menu pointer");
         unsigned accepted = 0;
         for (const auto& profile : controllerProfiles()) {
             if (profile.picoExtension && !xr.picoControllerProfile)
@@ -120,6 +124,7 @@ class XrInput {
                     bind(secondary, "secondary", defaults.secondary);
                     bind(click, "click", defaults.click);
                     bind(axisTouch, "axis_touch", defaults.axisTouch);
+                    bind(aim, "menu_aim", "/input/aim/pose");
                     if (!i)
                         bind(menu, "menu", defaults.menu);
                 }
@@ -142,6 +147,14 @@ class XrInput {
         attach.countActionSets = 1;
         attach.actionSets = &actionSet;
         check_xr(xrAttachSessionActionSets(xr.session, &attach), "Attach VR controls");
+        for (unsigned i = 0; i < aimSpaces.size(); ++i) {
+            XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+            space.action = aim;
+            space.subactionPath = hands[i];
+            space.poseInActionSpace.orientation.w = 1.f;
+            check_xr(xrCreateActionSpace(xr.session, &space, &aimSpaces[i]),
+                     "Create menu pointer space");
+        }
         std::puts("VR thumbstick/button actions attached.");
     }
     ControllerInput sample() {
@@ -196,7 +209,25 @@ class XrInput {
         }
         return input;
     }
+    bool locateAim(unsigned hand, XrSpace reference, XrPosef& pose) {
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = aim;
+        info.subactionPath = hands[hand];
+        XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+        if (XR_FAILED(xrGetActionStatePose(bridge->session, &info, &state)) || !state.isActive)
+            return false;
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        if (XR_FAILED(bridge->xrLocateSpace(aimSpaces[hand], reference,
+                                            bridge->frame.predictedDisplayTime, &location)) ||
+            !validHeadPose(location))
+            return false;
+        pose = location.pose;
+        return true;
+    }
     ~XrInput() {
+        for (auto space : aimSpaces)
+            if (space)
+                bridge->xrDestroySpace(space);
         if (actionSet && xrDestroyActionSet)
             xrDestroyActionSet(actionSet);
     }

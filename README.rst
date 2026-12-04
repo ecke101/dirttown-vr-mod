@@ -24,7 +24,8 @@ needed.
    the **Dirt Town** folder if the launcher is still set to the demo.
 4. Click **Detect headset**, choose a render resolution, then **Launch VR**.
    Start at **50–75%** if performance is poor.
-5. Load a site on your monitor to enter VR. **Menus and HUD stay on the monitor.**
+5. Put on your headset and select a site in the main menu. Menus and in-game
+   dialogs appear automatically in VR. Check your tasks on demand.
 
 The launcher remembers your preferences.
 
@@ -38,6 +39,12 @@ Key controls
 * **Y / left secondary**: enter or exit. **X / left primary**: interact.
   **B / right secondary**: toggle grade hold.
 * **Right-stick click**: change camera. **Both stick clicks**: pause/menu.
+* In **menus and dialogs**, point with the right controller and press its trigger
+  or primary button to click. Use the other stick to scroll and the pointing
+  controller's secondary button to go back.
+* Press **F7** or **left grip + right primary** to open or close the task card.
+* On foot, hold **right grip** to show the tool belt. Flick the **right stick**
+  left or right to switch tools. Release the grip to hide the belt.
 
 Use **Controller settings...** to edit bindings, then restart the game.
 See the `full controls and reference <docs/reference.rst>`_ for dozer blade

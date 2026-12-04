@@ -33,7 +33,7 @@ template <class T> T read(std::string_view bytes, size_t offset) {
 }
 
 struct Section {
-    uint32_t rva, size, offset, flags;
+    uint32_t rva, size, offset, flags, mappedSize;
 };
 
 struct Function {
@@ -77,11 +77,9 @@ class GameImage {
             const auto available =
                 mappedBase ? size : std::min(size, read<uint32_t>(bytes, field + 16));
             const auto offset = mappedBase ? rva : read<uint32_t>(bytes, field + 20);
-            if (!available)
-                continue;
-            if (offset > bytes.size() || available > bytes.size() - offset)
+            if (available && (offset > bytes.size() || available > bytes.size() - offset))
                 throw std::runtime_error("Truncated PE section");
-            sections.push_back({rva, available, offset, flags});
+            sections.push_back({rva, available, offset, flags, size});
         }
         const auto entries = region(read<uint32_t>(bytes, optional + 136),
                                     read<uint32_t>(bytes, optional + 140), readable);
@@ -106,6 +104,13 @@ class GameImage {
                 return bytes.substr(size_t(section.offset) + offset, size);
         }
         return {};
+    }
+
+    bool mappedRegion(uint32_t rva, uint32_t size, uint32_t flags) const {
+        return std::any_of(sections.begin(), sections.end(), [&](const Section& section) {
+            return (section.flags & flags) == flags && rva >= section.rva &&
+                   size <= section.mappedSize && rva - section.rva <= section.mappedSize - size;
+        });
     }
 
     uint32_t pointerRva(uint32_t rva) const {
@@ -182,7 +187,8 @@ void resolveSdl(const GameImage& image, GameBuild& build) {
     checkTarget(image, init + 0xa8, table, "SDL API table");
     const auto populate = image.relative(init + 0x119);
     checkFunction(image, populate, sdlPopulateCode, "SDL built-in API table writer");
-    constexpr auto tableBytes = (static_cast<uint32_t>(SdlSlot::SetJoystickVirtualButton) + 1) * 8;
+    constexpr auto tableBytes =
+        (static_cast<uint32_t>(SdlSlot::WaitAndAcquireGPUSwapchainTexture) + 1) * 8;
     if (table % 8 || image.region(table, tableBytes, readable | writable).empty())
         throw std::runtime_error("Invalid SDL API table");
 
@@ -200,6 +206,10 @@ void resolveSdl(const GameImage& image, GameBuild& build) {
         const auto source = image.relative(populate + api.sourceOperand);
         const auto implementation = api.indirectSource ? image.pointerRva(source) : source;
         checkFunction(image, implementation, api.implementation, api.name);
+        if (api.slot == SdlSlot::WaitAndAcquireGPUSwapchainTexture)
+            build.hooks.acquireWindow = implementation;
+        if (api.slot == SdlSlot::EndGPURenderPass)
+            build.hooks.endRenderPass = implementation;
     }
     uint32_t keyboard = 0;
     for (const auto& function : image.functions) {
@@ -258,7 +268,44 @@ GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
     hooks.submit = findFunction(image, submitCode, "D3D12 submission");
     hooks.resize = findFunction(image, full ? fullResizeCode : demoResizeCode, "render resize");
     hooks.analog = findFunction(image, full ? fullAnalogCode : demoAnalogCode, "analog input");
+    hooks.drawUi = findFunction(image, drawUiCode, "ImGui GPU draw");
+    // Both getters in the verified draw function must point to the same ImGui context.
+    const auto contextGetter = image.relative(hooks.drawUi + 0xbe);
+    const auto ioGetter = image.relative(hooks.drawUi + 0xdc);
+    const auto contextCode = image.region(contextGetter, 8, executable);
+    const auto ioCode = image.region(ioGetter, 12, executable);
+    if (contextCode.substr(0, 3) != "\x48\x8b\x05" || contextCode.substr(7) != "\xc3" ||
+        ioCode.substr(0, 3) != "\x48\x8b\x05" || ioCode.substr(7) != "\x48\x83\xc0\x30\xc3" ||
+        image.relative(contextGetter + 3) != image.relative(ioGetter + 3))
+        throw std::runtime_error("Unexpected ImGui context getters");
+    build.guiContext = image.relative(contextGetter + 3);
+    if (!image.mappedRegion(build.guiContext, 8, readable | writable))
+        throw std::runtime_error("Invalid ImGui context pointer");
+    hooks.uiNewFrame = findFunction(image, uiNewFrameCode, "ImGui SDL frame");
+    hooks.finalizeUi = findFunction(image, finalizeUiCode, "ImGui frame finalization");
+    const auto playUi = findFunction(image, full ? fullPlayUiCode : demoPlayUiCode, "gameplay UI");
+    const auto newFrameOperand = playUi + (full ? 0x7ca6 : 0x4d94);
+    checkTarget(image, newFrameOperand, hooks.uiNewFrame, "gameplay ImGui frame");
+    const auto finalizeOperand = playUi + (full ? 0x874b : 0x5612);
+    checkTarget(image, finalizeOperand, hooks.finalizeUi, "gameplay ImGui finalization");
+    build.playUiCaller = newFrameOperand + 4;
+    build.finalizePlayUiCaller = finalizeOperand + 4;
+    build.taskVisibilityOffset = full ? 0x9ff : 0x5be;
+    if (full) {
+        build.taskWidget = findFunction(image, fullTaskWidgetCode, "gameplay task widget");
+        checkTarget(image, playUi + (0x7a20d3 - 0x790490) + 1, build.taskWidget,
+                    "gameplay task widget");
+    }
+    const auto syncUiScale = findFunction(image, syncUiScaleCode, "UI scale update");
+    build.setUiScale = image.relative(syncUiScale + 0x78);
+    checkFunction(image, build.setUiScale, setUiScaleCode, "UI scale setter");
+    build.nativeUiScale = image.relative(syncUiScale + 0xa5);
+    if (image.relative(syncUiScale + 0x4f) != build.nativeUiScale ||
+        !image.mappedRegion(build.nativeUiScale, sizeof(float), readable | writable))
+        throw std::runtime_error("Invalid native UI scale cache");
     build.onFoot = findFunction(image, full ? fullOnFootCode : demoOnFootCode, "walker check");
+    build.selectTool =
+        findFunction(image, full ? fullSelectToolCode : demoSelectToolCode, "tool selection");
     build.findLoader =
         findFunction(image, full ? fullFindLoaderCode : demoFindLoaderCode, "loader lookup");
     build.findDozer =

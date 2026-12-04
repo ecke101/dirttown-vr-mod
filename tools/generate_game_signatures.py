@@ -18,6 +18,9 @@ DEMO = {
     "analog": 0x299D80, "onFoot": 0x939CF0, "findLoader": 0x939430,
     "findDozer": 0x939810, "play1": 0x244CD0, "play2": 0x2E9E90,
     "targets": 0x626260, "sdlInit": 0xD206F0, "sdlPopulate": 0xD1B9C0,
+    "drawUi": 0x120A190, "uiNewFrame": 0x1208C80,
+    "syncUiScale": 0x27EC70, "setUiScale": 0xCD8590,
+    "playUi": 0x264540, "finalizeUi": 0x1181BF0, "selectTool": 0x941560,
 }
 FULL = {
     "render": 0xBDDBC0, "vertex": 0x1376460, "fragment": 0x1376520,
@@ -27,6 +30,10 @@ FULL = {
     "targets": 0xBA5550, "view": 0xBC3C50, "walkerLookup": 0xC38E40,
     "loaderLookup": 0xC37CB0, "dozerLookup": 0xC36330,
     "sdlInit": 0x13400F0, "sdlPopulate": 0x133B3C0,
+    "drawUi": 0x182A550, "uiNewFrame": 0x1829040,
+    "syncUiScale": 0x7B9490, "setUiScale": 0x12924C0,
+    "playUi": 0x790490, "finalizeUi": 0x17A1FB0,
+    "taskWidget": 0x1231AD0, "selectTool": 0xCAA520,
 }
 
 # Each row describes a verified SDL API slot. The first two operands belong
@@ -35,13 +42,23 @@ FULL = {
 # MOVQ loads a relocated pointer, while LEA takes the implementation directly.
 SDL_APIS = (
     ("AttachVirtualJoystick", 28, 0x34, 0x41, 0x21f, 0x236, True),
+    ("BeginGPURenderPass", 32, 0x4c, 0x51, 0x25d, 0x274, True),
+    ("CreateGPUTexture", 102, 0x3c, 0x41, 0x69a, 0x6b1, True),
     ("DetachVirtualJoystick", 151, 0x32, 0x41, 0x8d8, 0x999, False),
+    ("EndGPURenderPass", 170, 0x34, 0x41, 0xab8, 0xacf, True),
     ("GetError", 294, 0x2d, 0x39, 0x123a, 0x1251, True),
+    ("GetGPUDeviceDriver", 300, 0x34, 0x41, 0x1297, 0x12ae, True),
+    ("GetGPUSwapchainTextureFormat", 303, 0x3c, 0x41, 0x120c, 0x12cd, False),
     ("GetKeyboardState", 401, 0x34, 0x41, 0x17fb, 0x18bc, False),
+    ("GetWindowID", 544, 0x34, 0x41, 0x215d, 0x2174, True),
+    ("GetWindowSize", 558, 0x44, 0x51, 0x2236, 0x224d, True),
     ("IsGamepad", 608, 0x32, 0x41, 0x253d, 0x2554, True),
     ("OpenJoystick", 665, 0x32, 0x41, 0x27f7, 0x28b8, False),
+    ("PushEvent", 682, 0x34, 0x41, 0x29b8, 0x29cf, True),
+    ("ReleaseGPUTexture", 720, 0x3c, 0x41, 0x2c05, 0x2c1c, True),
     ("SetJoystickVirtualAxis", 825, 0x43, 0x51, 0x31a7, 0x3268, False),
     ("SetJoystickVirtualButton", 827, 0x43, 0x51, 0x31c6, 0x3287, False),
+    ("WaitAndAcquireGPUSwapchainTexture", 1204, 0x5a, 0x61, 0x4953, 0x496a, True),
 )
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

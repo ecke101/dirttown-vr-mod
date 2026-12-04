@@ -12,18 +12,29 @@ inline constexpr std::string_view steamAppId(GameEdition edition) {
 
 struct GameHooks {
     uint32_t render, vertex, fragment, projection, resize, submit, keyboard, analog;
+    uint32_t acquireWindow, drawUi, endRenderPass, uiNewFrame, finalizeUi;
 };
 
 inline constexpr unsigned demoViewSize = 0x6d0, fullViewSize = 0x850;
 enum class SdlSlot : uint32_t {
     AttachVirtualJoystick = 28,
+    BeginGPURenderPass = 32,
+    CreateGPUTexture = 102,
     DetachVirtualJoystick = 151,
+    EndGPURenderPass = 170,
     GetError = 294,
+    GetGPUDeviceDriver = 300,
+    GetGPUSwapchainTextureFormat = 303,
     GetKeyboardState = 401,
+    GetWindowID = 544,
+    GetWindowSize = 558,
     IsGamepad = 608,
     OpenJoystick = 665,
+    PushEvent = 682,
+    ReleaseGPUTexture = 720,
     SetJoystickVirtualAxis = 825,
     SetJoystickVirtualButton = 827,
+    WaitAndAcquireGPUSwapchainTexture = 1204,
 };
 
 struct GameLayout {
@@ -35,7 +46,9 @@ struct GameBuild {
     GameEdition edition;
     GameHooks hooks;
     std::array<uint32_t, 2> playCallers;
-    uint32_t onFoot, findLoader, findDozer, sdlApiTable;
+    uint32_t onFoot, findLoader, findDozer, sdlApiTable, selectTool;
+    uint32_t guiContext, setUiScale, nativeUiScale;
+    uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, taskWidget;
     GameLayout layout;
 };
 

@@ -87,6 +87,7 @@ inline D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURC
 struct Eye {
     XrSwapchain swapchain = XR_NULL_HANDLE;
     uint32_t width = 0, height = 0, acquired = 0, runtimeAcquired = 0;
+    bool ready = false;
     std::vector<XrSwapchainImageD3D12KHR> images;
     std::vector<XrSwapchainImageD3D11KHR> images11;
     ComPtr<ID3D12Resource> interopTarget;
@@ -107,6 +108,8 @@ class XrBridge {
     XrSession session = XR_NULL_HANDLE;
     XrSpace localSpace = XR_NULL_HANDLE, headSpace = XR_NULL_HANDLE;
     std::array<Eye, 2> eyes;
+    Eye panel;
+    XrSystemGraphicsProperties graphicsProperties{};
     std::array<XrView, 2> views{{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}};
     XrFrameState frame{XR_TYPE_FRAME_STATE};
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
@@ -195,6 +198,7 @@ class XrBridge {
         check_xr(xrGetSystem(instance, &systemInfo, &system), "Find connected headset");
         XrSystemProperties systemProperties{XR_TYPE_SYSTEM_PROPERTIES};
         check_xr(xrGetSystemProperties(instance, system, &systemProperties), "Read headset");
+        graphicsProperties = systemProperties.graphicsProperties;
         std::printf("Headset: %s; orientation tracking %u; position tracking %u\n",
                     systemProperties.systemName,
                     systemProperties.trackingProperties.orientationTracking,
@@ -299,37 +303,53 @@ class XrBridge {
             renderHeight = std::max(renderHeight, eye.height);
             std::printf("Eye %u: recommended %ux%u, test %ux%u\n", i, c.recommendedImageRectWidth,
                         c.recommendedImageRectHeight, eye.width, eye.height);
-            XrSwapchainCreateInfo swap{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-            swap.usageFlags =
-                XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-            swap.format = format;
-            swap.sampleCount = 1;
-            swap.width = eye.width;
-            swap.height = eye.height;
-            swap.faceCount = 1;
-            swap.arraySize = 1;
-            swap.mipCount = 1;
-            check_xr(xrCreateSwapchain(session, &swap, &eye.swapchain), "Create eye swapchain");
-            check_xr(xrEnumerateSwapchainImages(eye.swapchain, 0, &count, nullptr),
-                     "Enumerate eye images");
-            if (useD3D11) {
-                eye.images11.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-                check_xr(xrEnumerateSwapchainImages(
-                             eye.swapchain, count, &count,
-                             reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images11.data())),
-                         "Read D3D11 eye images");
-                createInteropTarget(device, eye);
-            } else {
-                eye.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
-                check_xr(xrEnumerateSwapchainImages(
-                             eye.swapchain, count, &count,
-                             reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images.data())),
-                         "Read D3D12 eye images");
-            }
+            createColorSwapchain(device, eye);
         }
         std::printf(
             "OpenXR stereo ready; common game render extent %ux%u, per-eye swapchains retained\n",
             renderWidth, renderHeight);
+    }
+    void createPanel(ID3D12Device* device) {
+        panel.width = std::min(graphicsProperties.maxSwapchainImageWidth, 2560u);
+        panel.height = std::min(graphicsProperties.maxSwapchainImageHeight, 1600u);
+        if (!panel.width || !panel.height)
+            throw std::runtime_error("Runtime reported invalid UI layer dimensions");
+        createColorSwapchain(device, panel);
+    }
+    void discardPanel() {
+        if (panel.swapchain)
+            xrDestroySwapchain(panel.swapchain);
+        panel = {};
+    }
+    void createColorSwapchain(ID3D12Device* device, Eye& target) {
+        uint32_t count = 0;
+        XrSwapchainCreateInfo swap{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        swap.usageFlags =
+            XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+        swap.format = format;
+        swap.sampleCount = 1;
+        swap.width = target.width;
+        swap.height = target.height;
+        swap.faceCount = 1;
+        swap.arraySize = 1;
+        swap.mipCount = 1;
+        check_xr(xrCreateSwapchain(session, &swap, &target.swapchain), "Create color swapchain");
+        check_xr(xrEnumerateSwapchainImages(target.swapchain, 0, &count, nullptr),
+                 "Enumerate color images");
+        if (useD3D11) {
+            target.images11.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+            check_xr(xrEnumerateSwapchainImages(
+                         target.swapchain, count, &count,
+                         reinterpret_cast<XrSwapchainImageBaseHeader*>(target.images11.data())),
+                     "Read D3D11 color images");
+            createInteropTarget(device, target);
+        } else {
+            target.images.resize(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+            check_xr(xrEnumerateSwapchainImages(
+                         target.swapchain, count, &count,
+                         reinterpret_cast<XrSwapchainImageBaseHeader*>(target.images.data())),
+                     "Read D3D12 color images");
+        }
     }
     void poll() {
         XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
@@ -395,48 +415,61 @@ class XrBridge {
                (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) &&
                (state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) && validHeadPose(head);
     }
-    void acquire() {
-        for (auto& eye : eyes) {
-            XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            check_xr(xrAcquireSwapchainImage(eye.swapchain, &acquireInfo, &eye.runtimeAcquired),
-                     "Acquire eye image");
-            eye.acquired = useD3D11 ? 0 : eye.runtimeAcquired;
-            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            wait.timeout = XR_INFINITE_DURATION;
-            check_xr(xrWaitSwapchainImage(eye.swapchain, &wait), "Wait for eye image");
-        }
+    void acquireImage(Eye& target) {
+        XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        check_xr(xrAcquireSwapchainImage(target.swapchain, &acquireInfo, &target.runtimeAcquired),
+                 "Acquire OpenXR image");
+        target.acquired = useD3D11 ? 0 : target.runtimeAcquired;
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = XR_INFINITE_DURATION;
+        check_xr(xrWaitSwapchainImage(target.swapchain, &wait), "Wait for OpenXR image");
+        target.ready = true;
     }
-    void endFrame(bool rendered) {
+    void acquire() {
+        for (auto& eye : eyes)
+            acquireImage(eye);
+    }
+    void releaseImage(Eye& target) {
+        if (!target.ready)
+            return;
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        check_xr(xrReleaseSwapchainImage(target.swapchain, &release), "Release OpenXR image");
+        target.ready = false;
+    }
+    void endFrame(bool stereo, const XrCompositionLayerQuad* quad = nullptr) {
         if (!frameBegun)
             return;
         std::array<XrCompositionLayerProjectionView, 2> projections{
             {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
              {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
-        if (rendered && useD3D11)
-            copyD3D11Eyes();
-        if (rendered)
-            for (unsigned i = 0; i < 2; ++i) {
-                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                check_xr(xrReleaseSwapchainImage(eyes[i].swapchain, &release), "Release eye image");
-                auto& p = projections[i];
-                p.pose = views[i].pose;
-                p.fov = views[i].fov;
-                p.subImage.swapchain = eyes[i].swapchain;
-                p.subImage.imageRect.extent = {(int32_t)eyes[i].width, (int32_t)eyes[i].height};
-            }
+        if (useD3D11 && (stereo || quad))
+            copyD3D11Eyes(stereo, quad != nullptr);
+        for (unsigned i = 0; i < 2; ++i) {
+            releaseImage(eyes[i]);
+            auto& p = projections[i];
+            p.pose = views[i].pose;
+            p.fov = views[i].fov;
+            p.subImage.swapchain = eyes[i].swapchain;
+            p.subImage.imageRect.extent = {(int32_t)eyes[i].width, (int32_t)eyes[i].height};
+        }
+        releaseImage(panel);
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         layer.space = localSpace;
         layer.viewCount = 2;
         layer.views = projections.data();
-        const XrCompositionLayerBaseHeader* layers[] = {
-            reinterpret_cast<XrCompositionLayerBaseHeader*>(&layer)};
+        std::array<const XrCompositionLayerBaseHeader*, 2> layers{};
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = frame.predictedDisplayTime;
         end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        end.layerCount = rendered ? 1 : 0;
-        end.layers = rendered ? layers : nullptr;
-        check_xr(xrEndFrame(session, &end), "Submit VR frame");
+        if (stereo)
+            layers[end.layerCount++] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+        if (quad)
+            layers[end.layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(quad);
+        end.layers = end.layerCount ? layers.data() : nullptr;
+        const auto result = xrEndFrame(session, &end);
         frameBegun = false;
+        check_xr(result, "Submit VR frame");
         ++frameCount;
     }
     void createD3D11Interop(ID3D12Device* device, ID3D12CommandQueue* queue) {
@@ -538,8 +571,13 @@ class XrBridge {
             commands->ResourceBarrier(1, &barrier);
         }
     }
-    void copyD3D11Eyes() {
-        for (auto& eye : eyes) {
+    void copyD3D11Eyes(bool stereo = true, bool ui = false) {
+        const std::array<Eye*, 3> targets{stereo ? &eyes[0] : nullptr, stereo ? &eyes[1] : nullptr,
+                                          ui ? &panel : nullptr};
+        for (auto* target : targets) {
+            if (!target)
+                continue;
+            auto& eye = *target;
             ID3D11Resource* resource = eye.wrappedTarget.Get();
             if (on12)
                 on12->AcquireWrappedResources(&resource, 1);
@@ -578,6 +616,8 @@ class XrBridge {
             for (auto& eye : eyes)
                 if (eye.swapchain && xrDestroySwapchain)
                     xrDestroySwapchain(eye.swapchain);
+            if (panel.swapchain && xrDestroySwapchain)
+                xrDestroySwapchain(panel.swapchain);
             if (headSpace && xrDestroySpace)
                 xrDestroySpace(headSpace);
             if (localSpace && xrDestroySpace)

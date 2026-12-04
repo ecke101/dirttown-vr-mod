@@ -45,6 +45,53 @@ inline float triggerValue(float value) {
 inline int16_t triggerAxis(float value) {
     return (int16_t)std::lround(triggerValue(value) * 65535 - 32768);
 }
+inline bool taskShortcut(const ControllerInput& input, const ControllerSettings& settings) {
+    const auto& left = input.hands[settings.swapHands ? 1 : 0];
+    const auto& right = input.hands[settings.swapHands ? 0 : 1];
+    return input.focused && left.active && right.active &&
+           cleanAxis(left.grip) > settings.gripThreshold && right.primary;
+}
+
+class ToolBeltControl {
+    bool waitForCenter = false;
+    bool ready = false;
+    bool open = false;
+
+  public:
+    bool visible() const {
+        return open;
+    }
+
+    int update(const ControllerInput& input, const ControllerSettings& settings, bool onFoot,
+               PadState& pad) {
+        const auto& right = input.hands[settings.swapHands ? 0 : 1];
+        if (!onFoot || !input.focused || !right.active) {
+            *this = {};
+            return 0;
+        }
+        open = cleanAxis(right.grip) > settings.gripThreshold;
+        const float x = cleanAxis(right.x), y = cleanAxis(right.y);
+        const bool centered = std::max(std::abs(x), std::abs(y)) <= .28f;
+        int step = 0;
+        if (open) {
+            pad.buttons[10] = false;
+            waitForCenter = true;
+            if (centered)
+                ready = true;
+            if (ready && std::abs(x) >= .65f && std::abs(x) >= std::abs(y)) {
+                step = x > 0 ? 1 : -1;
+                ready = false;
+            }
+        } else {
+            ready = false;
+            waitForCenter &= !centered;
+        }
+        if (waitForCenter)
+            pad.axes[2] = pad.axes[3] = 0;
+        return step;
+    }
+};
+
 inline PadState mapControllers(const ControllerInput& input,
                                const ControllerSettings& settings = {}) {
     PadState out;

@@ -35,6 +35,10 @@ Controls
   Left/right triggers angle the blade left/right. Hold the left grip with the
   triggers to adjust forward/back pitch. Triggers do not drive the dozer.
 * Walking: left stick moves; right stick turns/looks. Head tracking also works.
+* **Right grip** on foot: hold to show the tool belt. Flick the right stick left
+  for the previous tool or right for the next one. Return the stick to center
+  between selections. Release the grip to hide the belt and keep the selected tool.
+* **F7** or **left grip + right primary** toggles the centered task card.
 * Wheel loaders: right stick lifts/curls the bucket with analog control,
   independently of camera input and desktop gamepad bindings.
 * B/right secondary: toggle grade hold. Leave it off for manual blade control.
@@ -43,6 +47,18 @@ Controls
 * Left-stick click + right stick: dozer blade angle/pitch.
 * Right-stick click: change camera. Both stick clicks: pause/menu.
 * Triggers and grips otherwise follow the game's native vehicle bindings.
+
+The main menu and site browser appear on a panel placed in front of you.
+Press F9 to bring the panel back in front of you. In-game dialogs appear
+over the stereo scene when the game opens them. The task card shows the current
+site's pinned tasks and progress. In the full game, it shows the site's jobs
+when no jobs are pinned. The mod enlarges menu and dialog text while VR is
+enabled. Text fields use your keyboard.
+
+Point at the panel with your right controller. Use its trigger or primary
+button to click, the other stick to scroll, and the pointing controller's
+secondary button to go back. The pointer follows your hand-swap setting.
+Gameplay controller actions pause while a menu or dialog has input focus.
 
 Bindings are provided for Touch, Pico 4, Index, Vive, Microsoft motion
 controllers and Khronos simple controllers. Index uses its left A/B buttons

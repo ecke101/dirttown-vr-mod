@@ -4,6 +4,7 @@
 #include "temporal.hpp"
 #include "temporal_shader.hpp"
 #include "headset_hud.hpp"
+#include "headset_ui.hpp"
 
 namespace dtvr {
 // Preserve all SDL graphics state: the game command list only copies the two
@@ -14,14 +15,17 @@ class EyeTransfer {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> pipeline;
+    ComPtr<ID3D12PipelineState> pipeline, panelPipeline;
     ComPtr<ID3D12DescriptorHeap> srvHeap, rtvHeap;
     std::array<ComPtr<ID3D12Resource>, 2> copies;
+    ComPtr<ID3D12Resource> uiCopy;
+    DXGI_FORMAT uiSourceFormat = DXGI_FORMAT_UNKNOWN;
     ComPtr<ID3D12Fence> fence;
     HANDLE event = nullptr;
     uint64_t value = 0;
     uint32_t rtvStride = 0, srvStride = 0;
     std::array<uint32_t, 2> descriptorStart{};
+    uint32_t panelDescriptorStart = 0;
     TemporalFilter temporal;
     HeadsetHud hud;
 
@@ -101,15 +105,24 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         state.SampleDesc.Count = 1;
         check_hr(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline)),
                  "Create eye blit pipeline");
+        if (xr.panel.swapchain) {
+            check_hr(D3DCompile(panelPixelShader, sizeof(panelPixelShader), nullptr, nullptr,
+                                nullptr, "ps", "ps_5_0", 0, 0, &ps, &error),
+                     "Compile headset panel fragment shader");
+            state.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            check_hr(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&panelPipeline)),
+                     "Create headset panel pipeline");
+        }
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        heap.NumDescriptors = 3;
+        heap.NumDescriptors = 4;
         heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         check_hr(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&srvHeap)),
                  "Create eye source descriptors");
         heap = {};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-        heap.NumDescriptors = (UINT)(xr.eyes[0].images.size() + xr.eyes[1].images.size());
+        heap.NumDescriptors =
+            (UINT)(xr.eyes[0].images.size() + xr.eyes[1].images.size() + xr.panel.images.size());
         check_hr(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&rtvHeap)),
                  "Create eye target descriptors");
         rtvStride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
@@ -127,6 +140,12 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
                 device->CreateRenderTargetView(image.texture, &eyeView, h);
             }
         }
+        panelDescriptorStart = index;
+        for (auto& image : xr.panel.images) {
+            auto h = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+            h.ptr += rtvStride * index++;
+            device->CreateRenderTargetView(image.texture, &eyeView, h);
+        }
         temporal.setup(device.Get(), xr.renderWidth, xr.renderHeight, temporalShader,
                        sizeof(temporalShader) - 1);
         hud.setup(device.Get(), xr.format, root.Get());
@@ -135,7 +154,10 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         device->CreateShaderResourceView(hud.image(), nullptr, hudDescriptor);
     }
     void showEyeDistance(float distance) {
-        hud.showEyeDistance(distance);
+        hud.show(distance);
+    }
+    void showNoTasks() {
+        hud.show(std::nullopt);
     }
     void setAntialiasing(bool enabled) {
         temporal.setEnabled(enabled);
@@ -152,8 +174,20 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     }
     void capture(unsigned eye, ID3D12GraphicsCommandList* gameCommands, ID3D12Resource* source,
                  D3D12_RESOURCE_STATES state) {
+        captureColor(copies[eye], gameCommands, source, state);
+    }
+    void captureUi(ID3D12GraphicsCommandList* gameCommands, ID3D12Resource* source) {
         const auto desc = source->GetDesc();
-        if (!copies[eye]) {
+        if (uiCopy && (desc.Width != uiCopy->GetDesc().Width ||
+                       desc.Height != uiCopy->GetDesc().Height || desc.Format != uiSourceFormat))
+            uiCopy.Reset();
+        uiSourceFormat = desc.Format;
+        captureColor(uiCopy, gameCommands, source, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+    void captureColor(ComPtr<ID3D12Resource>& copy, ID3D12GraphicsCommandList* gameCommands,
+                      ID3D12Resource* source, D3D12_RESOURCE_STATES state) {
+        const auto desc = source->GetDesc();
+        if (!copy) {
             D3D12_HEAP_PROPERTIES heap{};
             heap.Type = D3D12_HEAP_TYPE_DEFAULT;
             auto copyDesc = desc;
@@ -166,26 +200,71 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
                 copyDesc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
             check_hr(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &copyDesc,
                                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                     nullptr, IID_PPV_ARGS(&copies[eye])),
-                     "Create eye capture texture");
-            std::printf("Game eye capture: %llu x %u, DXGI format %u, source state 0x%x\n",
+                                                     nullptr, IID_PPV_ARGS(&copy)),
+                     "Create frame capture texture");
+            std::printf("Game texture capture: %llu x %u, DXGI format %u, source state 0x%x\n",
                         desc.Width, desc.Height, desc.Format, state);
         }
         auto barriers = std::array<D3D12_RESOURCE_BARRIER, 2>{
             transition(source, state, D3D12_RESOURCE_STATE_COPY_SOURCE),
-            transition(copies[eye].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            transition(copy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                        D3D12_RESOURCE_STATE_COPY_DEST)};
         gameCommands->ResourceBarrier(2, barriers.data());
-        gameCommands->CopyResource(copies[eye].Get(), source);
+        gameCommands->CopyResource(copy.Get(), source);
         for (auto& b : barriers)
             std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         gameCommands->ResourceBarrier(2, barriers.data());
     }
-    void submit(XrBridge& xr) {
+    void drawPanel(XrBridge& xr, const PanelLayout& layout, std::optional<UiPoint> cursor,
+                   bool pressed) {
+        xr.acquireImage(xr.panel);
+        const bool srgb = uiSourceFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                          uiSourceFormat == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        const auto format = layout.desktop || srgb ? eyeColourFormat(uiCopy.Get()) : uiSourceFormat;
+        auto destination = srvHeap->GetCPUDescriptorHandleForHeapStart();
+        destination.ptr += 3 * srvStride;
+        createTextureView(device.Get(), uiCopy.Get(), format, destination);
+        auto source = srvHeap->GetGPUDescriptorHandleForHeapStart();
+        source.ptr += 3 * srvStride;
+        auto target = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        target.ptr += (panelDescriptorStart + xr.panel.acquired) * rtvStride;
+        ID3D12DescriptorHeap* heaps[] = {srvHeap.Get()};
+        commands->SetDescriptorHeaps(1, heaps);
+        commands->SetPipelineState(panelPipeline.Get());
+        commands->SetGraphicsRootSignature(root.Get());
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commands->SetGraphicsRootDescriptorTable(0, source);
+        const UiPoint point = cursor.value_or(UiPoint{-2, -2});
+        const float constants[] = {(float)layout.pixels.width,
+                                   (float)layout.pixels.height,
+                                   layout.desktop ? panelInset : 0.f,
+                                   (float)layout.desktop,
+                                   point.x,
+                                   point.y,
+                                   (float)pressed,
+                                   (float)!srgb,
+                                   layout.crop.x,
+                                   layout.crop.y,
+                                   layout.crop.width,
+                                   layout.crop.height};
+        commands->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
+        const D3D12_VIEWPORT viewport{0, 0, constants[0], constants[1], 0, 1};
+        const D3D12_RECT scissor{0, 0, layout.pixels.width, layout.pixels.height};
+        xr.beginEyeRender(commands.Get(), xr.panel);
+        commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        commands->RSSetViewports(1, &viewport);
+        commands->RSSetScissorRects(1, &scissor);
+        commands->DrawInstanced(3, 1, 0, 0);
+        xr.endEyeRender(commands.Get(), xr.panel);
+    }
+    void submit(XrBridge& xr, bool stereo = true, const PanelLayout* panel = nullptr,
+                std::optional<UiPoint> cursor = {}, bool pressed = false,
+                std::optional<ToolBeltView> tools = {}) {
         check_hr(allocator->Reset(), "Reset eye allocator");
         check_hr(commands->Reset(allocator.Get(), pipeline.Get()), "Reset eye commands");
-        hud.uploadIfChanged(commands.Get());
-        for (unsigned i = 0; i < 2; ++i) {
+        if (stereo)
+            hud.uploadIfChanged(commands.Get(), tools);
+        for (unsigned i = 0; stereo && i < 2; ++i) {
             auto* resolved = temporal.resolve(i, commands.Get(), copies[i].Get());
             auto destination = srvHeap->GetCPUDescriptorHandleForHeapStart();
             destination.ptr += i * srvStride;
@@ -213,6 +292,8 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
             hud.draw(commands.Get(), hudDescriptor, xr.views[i], xr.head.pose);
             xr.endEyeRender(commands.Get(), eye);
         }
+        if (panel)
+            drawPanel(xr, *panel, cursor, pressed);
         check_hr(commands->Close(), "Close eye blit commands");
         ID3D12CommandList* lists[] = {commands.Get()};
         queue->ExecuteCommandLists(1, lists);

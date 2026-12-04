@@ -438,7 +438,7 @@ class WindowsApp {
                               false, Diagnostics));
         add(L"BUTTON", L"Open logs", WS_TABSTOP, 206, 402, 578, 150, 36, false, Diagnostics);
         add(L"STATIC",
-            L"After launching, load a site on your monitor. Menus and HUD stay on the monitor.\nRight stick: look while walking; control the implement in a dozer or loader.",
+            L"In the headset, point at the menu and press the trigger to select a site.\nUse the right stick to look around or control a dozer or loader implement.",
             0, 0, 28, 630, 684, 48, false, Diagnostics, true);
         add(L"STATIC", L"F9  Recenter     F10  VR on/off     F11  Antialiasing", 0, 0, 28, 588, 530,
             24, false, Footer, true);

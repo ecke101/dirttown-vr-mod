@@ -19,13 +19,16 @@
 #ifdef _MSC_VER
 #include <intrin.h>
 #define DT_CALLER _ReturnAddress()
+#define DT_CALLER_STACK (static_cast<char*>(_AddressOfReturnAddress()) + sizeof(void*))
 #else
 #define DT_CALLER __builtin_return_address(0)
+#define DT_CALLER_STACK (static_cast<char*>(__builtin_frame_address(0)) + 2 * sizeof(void*))
 #endif
 #include "game_math.hpp"
 #include "game_builds.hpp"
 #include "eye_distance.hpp"
 #include "game_gpu.hpp"
+#include "game_ui.hpp"
 #include "xr_input.hpp"
 #include "sdl_virtual_pad.hpp"
 
@@ -47,6 +50,10 @@ using Uniform = void (*)(void*, uint32_t, const void*, uint32_t);
 using Resize = void (*)(void*, uint32_t, uint32_t, float);
 using Projection = void* (*)(void*, const void*, float, float);
 using Submit = bool (*)(void*);
+using AcquireWindow = bool (*)(void*, void*, void**, uint32_t*, uint32_t*);
+using DrawUi = void (*)(void*, void*, void*, void*);
+using EndRenderPass = void (*)(void*);
+using UiNewFrame = void (*)();
 using Keyboard = const bool* (*)(int*);
 using Analog = float (*)(void*, uint8_t, uint8_t, uint8_t, void*);
 Render renderOriginal;
@@ -54,12 +61,49 @@ Uniform vertexOriginal, fragmentOriginal;
 Resize resizeOriginal;
 Projection projectionOriginal;
 Submit submitOriginal;
+AcquireWindow acquireWindowOriginal;
+DrawUi drawUiOriginal;
+EndRenderPass endRenderPassOriginal;
+UiNewFrame uiNewFrameOriginal;
+UiNewFrame finalizeUiOriginal;
 Keyboard keyboardOriginal;
 Analog analogOriginal;
 std::unique_ptr<dtvr::XrBridge> xr;
 std::unique_ptr<dtvr::EyeTransfer> transfer;
 std::unique_ptr<dtvr::XrInput> controllers;
 dtvr::SdlVirtualPad virtualPad;
+dtvr::GameUi gameUi;
+thread_local dtvr::ToolBeltControl toolBelt;
+thread_local std::optional<dtvr::ToolBeltView> tools;
+struct WindowFrame {
+    void* command = nullptr;
+    void* window = nullptr;
+    void* texture = nullptr;
+    unsigned width = 0, height = 0;
+    bool overlay = false, captureInput = false, pauseMenu = false;
+    std::optional<dtvr::UiCrop> taskCrop;
+};
+struct UiDraw {
+    void* data = nullptr;
+    void* pass = nullptr;
+    void* pipeline = nullptr;
+    unsigned width = 0, height = 0;
+};
+thread_local WindowFrame windowFrame;
+thread_local UiDraw pendingUiDraw;
+thread_local bool frameDraw = false, stereoSubmitted = false;
+thread_local bool taskOpen = false, f7Down = false, taskChordDown = false;
+thread_local bool taskPrimaryConsumed = false;
+enum class SiteJobs { unknown, empty, available };
+thread_local bool taskUiRequested = false, pauseUiBuilt = false;
+thread_local SiteJobs siteJobs = SiteJobs::unknown;
+thread_local uint8_t* temporaryTaskVisibility = nullptr;
+thread_local uint8_t savedTaskVisibility = 0;
+thread_local dtvr::ControllerInput frameInput;
+void* mainWindow = nullptr;
+bool uiInputActive = false;
+float appliedUiScale = 0.f;
+std::optional<XrPosef> mainMenuPose;
 void* vrRenderer = nullptr;
 std::atomic<void*> pendingCommand{nullptr};
 bool enabled = true;
@@ -119,7 +163,8 @@ float analogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, 
     return result;
 }
 struct ControlContext {
-    bool seated = false, dozer = false, loader = false, gradeHold = false, tiltLocked = false;
+    bool onFoot = false, seated = false, dozer = false, loader = false, gradeHold = false,
+         tiltLocked = false;
 };
 ControlContext controlContext(void* world) {
     ControlContext context;
@@ -138,7 +183,8 @@ ControlContext controlContext(void* world) {
         return context;
     // Walking avatars also live in the machine array.
     auto onFoot = reinterpret_cast<bool (*)(void*)>(base + gameBuild.onFoot);
-    context.seated = !onFoot(world);
+    context.onFoot = onFoot(world);
+    context.seated = !context.onFoot;
     auto findLoader = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild.findLoader);
     if (at<void*>(world, layout.loaderCollection) &&
         at<void*>(world, layout.secondLoaderCollection))
@@ -158,18 +204,49 @@ ControlContext controlContext(void* world) {
     }
     return context;
 }
+dtvr::ToolBeltView selectBeltTool(void* world, int step) {
+    const bool full = gameBuild.edition == dtvr::GameEdition::full;
+    const auto& equipped = at<int32_t>(world, full ? 0xa68 : 0x948);
+    const dtvr::ToolBeltView current{full, equipped};
+    if (step) {
+        // Walk visible slots in order and let the game apply its normal equip rules.
+        const auto select = base + gameBuild.selectTool;
+        for (int i = 1; i < dtvr::toolSlotCount(current) && equipped == current.equipped; ++i) {
+            const int next = dtvr::nextTool(current, step * i);
+            if (full)
+                reinterpret_cast<void (*)(void*, int, int)>(select)(world, next, 0);
+            else
+                reinterpret_cast<void (*)(void*, int)>(select)(world, next);
+        }
+        if (debugInput)
+            log("VR tool belt: %s (%d -> %d)", step > 0 ? "next" : "previous", current.equipped,
+                equipped);
+    }
+    return {full, equipped};
+}
+
 void updateControllers(bool active, void* world) {
-    if (!active || !controllers) {
+    if (!active || !controllers || uiInputActive) {
+        toolBelt = {};
+        tools.reset();
         virtualPad.neutral();
         return;
     }
     try {
-        auto input = controllers->sample();
+        auto input = frameInput;
+        if (taskPrimaryConsumed)
+            input.hands[controllers->settings.swapHands ? 0 : 1].primary = false;
         const auto context = controlContext(world);
         input.seated = context.seated;
         input.dozer = context.dozer;
         input.loader = context.loader;
-        const auto pad = dtvr::mapControllers(input, controllers->settings);
+        auto pad = dtvr::mapControllers(input, controllers->settings);
+        const int toolStep =
+            toolBelt.update(input, controllers->settings, context.onFoot && !pauseUiBuilt, pad);
+        if (toolBelt.visible())
+            tools = selectBeltTool(world, toolStep);
+        else
+            tools.reset();
         virtualPad.publish(pad);
         static ULONGLONG last = 0;
         static uint32_t previousButtons = UINT32_MAX;
@@ -200,6 +277,8 @@ void updateControllers(bool active, void* world) {
         }
         previousContext = contextBits;
     } catch (const std::exception& e) {
+        toolBelt = {};
+        tools.reset();
         virtualPad.neutral();
         log("VR controller input error: %s", e.what());
     }
@@ -238,51 +317,16 @@ void resizeHook(void* renderer, uint32_t width, uint32_t height, float scale) {
     }
     resizeOriginal(renderer, width, height, scale);
 }
-bool submitHook(void* cmd) {
-    bool result = submitOriginal(cmd);
-    if (pendingCommand.load() == cmd) {
-        pendingCommand.store(nullptr);
-        try {
-            if (!result)
-                throw std::runtime_error("SDL rejected stereo command buffer");
-            transfer->submit(*xr);
-            xr->endFrame(true);
-            static ULONGLONG started = 0, lastSubmit = 0;
-            static unsigned count = 0;
-            const auto now = GetTickCount64();
-            if (!started || now - lastSubmit > 1000) {
-                started = now;
-                count = 0;
-            }
-            lastSubmit = now;
-            ++count;
-            if (count >= 120) {
-                log("VR submitted frame %llu; measured %.2f FPS; display period %.2f ms; TAA=%d",
-                    (unsigned long long)xr->frameCount,
-                    count * 1000. / std::max<ULONGLONG>(1, now - started),
-                    xr->frame.predictedDisplayPeriod / 1000000., antialiasing);
-                count = 0;
-                started = now;
-            }
-        } catch (const std::exception& e) {
-            virtualPad.neutral();
-            log("VR submission error: %s", e.what());
-            enabled = false;
-            // A failed submission can leave acquired images, an open XR frame or GPU
-            // work in flight. Keep those resources alive and stop using this session.
-            vrRequested = false;
-            log("VR disabled after submission failure; restart the game to reconnect.");
-        }
-    }
-    return result;
-}
-void renderStereo(void* renderer, void* cmd, void* world, const void* camera, float time,
-                  void* extra) {
+bool beginGameFrame(void* cmd) {
     using namespace dtvr;
-    if (GetTickCount64() < retryAfter) {
-        renderOriginal(renderer, cmd, world, camera, time, extra);
-        return;
-    }
+    if (xr && xr->frameBegun)
+        return frameDraw;
+    if (GetTickCount64() < retryAfter)
+        return false;
+    stereoSubmitted = false;
+    frameDraw = false;
+    frameInput = {};
+    tools.reset();
     if (!xr) {
         xr = std::make_unique<XrBridge>();
         xr->prepare((binaryDirectory + L"openxr_loader.dll").c_str());
@@ -295,6 +339,12 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         log("D3D12 native handles: backend=%p queue=%p device=%p commands=%p", backend, queue,
             device.Get(), at<void*>(cmd, 0x120));
         xr->bind(device.Get(), queue, resolutionScale);
+        try {
+            xr->createPanel(device.Get());
+        } catch (const std::exception& e) {
+            log("OpenXR UI layer unavailable: %s", e.what());
+            xr->discardPanel();
+        }
         transfer = std::make_unique<EyeTransfer>();
         transfer->setup(queue, *xr);
         if (controllersRequested)
@@ -308,15 +358,21 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
                 log("VR controller setup error: %s", e.what());
             }
     }
-    const auto keys = hotkeys.update(
-        (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0, (GetAsyncKeyState(VK_F9) & 0x8000) != 0,
-        (GetAsyncKeyState(VK_F10) & 0x8000) != 0, (GetAsyncKeyState(VK_F11) & 0x8000) != 0);
-    if (keys.recenter)
+    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+    const auto keys = hotkeys.update(shift, (GetAsyncKeyState(VK_F9) & 0x8000) != 0,
+                                     (GetAsyncKeyState(VK_F10) & 0x8000) != 0, f11);
+    if (keys.recenter) {
         xr->trackingOrigin.reset();
+        mainMenuPose.reset();
+    }
     if (keys.toggleVr) {
         enabled = !enabled;
         xr->trackingOrigin.reset();
         transfer->resetHistory();
+        mainMenuPose.reset();
+        if (!enabled)
+            taskOpen = false;
         log("VR enabled: %d", enabled);
     }
     if (keys.toggleAA) {
@@ -331,10 +387,444 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         }
     }
     transfer->setAntialiasing(antialiasing);
-    bool draw = xr->beginFrame();
-    updateControllers(enabled && draw, world);
+    const bool draw = xr->beginFrame();
     if (xr->quit)
         throw std::runtime_error("Headset session ended; reconnecting");
+    frameDraw = enabled && draw;
+    if (frameDraw && controllers) {
+        try {
+            frameInput = controllers->sample();
+        } catch (const std::exception& e) {
+            log("VR controller input error: %s", e.what());
+        }
+    }
+    const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+    const bool chord =
+        frameInput.focused && controllers && dtvr::taskShortcut(frameInput, controllers->settings);
+    if (frameDraw && xr->focused && !uiInputActive &&
+        ((f7 && !f7Down) || (chord && !taskChordDown))) {
+        taskOpen = !taskOpen;
+        log("VR task card: %s", taskOpen ? "open" : "closed");
+    }
+    f7Down = f7;
+    taskChordDown = chord;
+    taskPrimaryConsumed =
+        chord || (taskPrimaryConsumed && controllers &&
+                  frameInput.hands[controllers->settings.swapHands ? 0 : 1].primary);
+    if (!frameDraw || !xr->focused) {
+        toolBelt = {};
+        gameUi.releasePointer();
+    }
+    if (!frameDraw)
+        mainMenuPose.reset();
+    return frameDraw;
+}
+
+void resetVrFrame(const char* operation, const std::exception& error) {
+    virtualPad.neutral();
+    gameUi.releasePointer();
+    mainMenuPose.reset();
+    taskOpen = taskPrimaryConsumed = uiInputActive = false;
+    toolBelt = {};
+    tools.reset();
+    siteJobs = SiteJobs::unknown;
+    pendingCommand.store(nullptr);
+    pendingUiDraw = {};
+    frameDraw = stereoSubmitted = false;
+    vrRenderer = nullptr;
+    log("%s: %s", operation, error.what());
+    if (xr && xr->frameBegun) {
+        try {
+            xr->endFrame(false);
+        } catch (const std::exception& e) {
+            log("OpenXR frame cleanup: %s", e.what());
+        }
+        // The game's command buffers can still reference the capture textures.
+        xr->trackingOrigin.reset();
+        if (!xr->quit && xr->running)
+            return;
+    }
+    controllers.reset();
+    transfer.reset();
+    xr.reset();
+    retryAfter = GetTickCount64() + 2000;
+}
+
+bool acquireWindowHook(void* cmd, void* window, void** texture, uint32_t* width, uint32_t* height) {
+    const bool acquired = acquireWindowOriginal(cmd, window, texture, width, height);
+    if (!vrRequested || !acquired || !cmd || !window || (mainWindow && window != mainWindow))
+        return acquired;
+    const auto* driver = gameUi.driver(*static_cast<void**>(cmd));
+    if (!driver || std::strcmp(driver, "direct3d12") != 0)
+        return acquired;
+    if (!mainWindow) {
+        if (!texture || !*texture)
+            return acquired;
+        mainWindow = window;
+        log("VR UI found the game window: SDL window %u", gameUi.windowId(window));
+    }
+    windowFrame = {cmd, window, texture ? *texture : nullptr, width ? *width : 0,
+                   height ? *height : 0};
+    windowFrame.pauseMenu = pauseUiBuilt;
+    try {
+        beginGameFrame(cmd);
+    } catch (const std::exception& error) {
+        resetVrFrame("VR window frame", error);
+    }
+    return acquired;
+}
+
+// ImGui 1.92.9 draw data as used by the verified game renderer.
+struct GuiDrawLists {
+    void** first = nullptr;
+    void** last = nullptr;
+
+    explicit GuiDrawLists(void* data) {
+        const auto count = at<int32_t>(data, 0x10);
+        auto* lists = at<void**>(data, 0x18);
+        if (lists && count > 0 && count <= 1024) {
+            first = lists;
+            last = lists + count;
+        }
+    }
+    void** begin() const {
+        return first;
+    }
+    void** end() const {
+        return last;
+    }
+    static bool named(void* list, std::string_view name) {
+        const char* owner = list ? at<const char*>(list, 0xd8) : nullptr;
+        if (!owner)
+            return false;
+        const std::string_view label(owner);
+        return label == name || (label.size() > name.size() && label[name.size()] == '/' &&
+                                 label.substr(0, name.size()) == name);
+    }
+    bool hasPauseCard() const {
+        for (auto* list : *this)
+            if (named(list, "esc card") || named(list, "esc menu"))
+                return true;
+        return false;
+    }
+};
+
+std::optional<dtvr::UiCrop> missionBounds(void* data, const GuiDrawLists& lists) {
+    const auto origin = at<dtvr::UiPoint>(data, 0x20);
+    const auto size = at<dtvr::UiPoint>(data, 0x28);
+    if (size.x <= 0 || size.y <= 0)
+        return {};
+    dtvr::UiPoint low = size, high{};
+    for (auto* list : lists) {
+        if (!GuiDrawLists::named(list, "mission"))
+            continue;
+        const auto vertices = at<int32_t>(list, 0x20);
+        const auto* vtx = at<const char*>(list, 0x28);
+        for (int32_t v = 0; vtx && v < vertices; ++v, vtx += 20) {
+            dtvr::UiPoint point{};
+            uint32_t color = 0;
+            std::memcpy(&point, vtx, sizeof(point));
+            std::memcpy(&color, vtx + 16, sizeof(color));
+            if ((color >> 24) == 0)
+                continue;
+            low.x = std::min(low.x, point.x - origin.x);
+            low.y = std::min(low.y, point.y - origin.y);
+            high.x = std::max(high.x, point.x - origin.x);
+            high.y = std::max(high.y, point.y - origin.y);
+        }
+    }
+    if (high.x <= low.x || high.y <= low.y)
+        return {};
+    const float left = std::clamp(low.x - 6, 0.f, size.x);
+    const float top = std::clamp(low.y - 6, 0.f, size.y);
+    const float right = std::clamp(high.x + 6, 0.f, size.x);
+    const float bottom = std::clamp(high.y + 6, 0.f, size.y);
+    if (right <= left || bottom <= top)
+        return {};
+    return dtvr::UiCrop{left / size.x, top / size.y, (right - left) / size.x,
+                        (bottom - top) / size.y};
+}
+
+void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
+    drawUiOriginal(data, cmd, pass, pipeline);
+    if (!data || !pass || !frameDraw || cmd != windowFrame.command || !xr->panel.swapchain)
+        return;
+    // ImGui 1.92.9 on both supported editions. Replay only the main viewport.
+    auto* viewport = at<void*>(data, 0x38);
+    if (!viewport || at<uint32_t>(viewport, 0) != 0x11111111)
+        return;
+    const GuiDrawLists lists(data);
+    windowFrame.pauseMenu = pauseUiBuilt || lists.hasPauseCard();
+    windowFrame.captureInput = windowFrame.pauseMenu;
+    if (void* context = *reinterpret_cast<void**>(base + gameBuild.guiContext))
+        windowFrame.captureInput |= at<uint8_t>(context, 0x30 + 0xc8) ||
+                                    at<uint8_t>(context, 0x30 + 0xc9) ||
+                                    at<uint8_t>(context, 0x30 + 0xca);
+    if ((!pendingCommand.load() && !stereoSubmitted) || !at<int32_t>(data, 0x0c))
+        return;
+    if (taskOpen && !tools && !windowFrame.captureInput)
+        windowFrame.taskCrop = missionBounds(data, lists);
+    if (!windowFrame.captureInput && !windowFrame.taskCrop)
+        return;
+    const float width = at<float>(data, 0x28) * at<float>(data, 0x30);
+    const float height = at<float>(data, 0x2c) * at<float>(data, 0x34);
+    if (width >= 1 && height >= 1 && width <= 16384 && height <= 16384)
+        pendingUiDraw = {data, pass, pipeline, (unsigned)width, (unsigned)height};
+}
+
+void uiNewFrameHook() {
+    if (reinterpret_cast<uintptr_t>(DT_CALLER) - base == gameBuild.playUiCaller) {
+        pauseUiBuilt = false;
+        siteJobs = SiteJobs::unknown;
+        taskUiRequested = taskOpen && enabled && xr && xr->focused;
+        if (taskUiRequested) {
+            // The full game draws the task card explicitly at finalization. The demo
+            // still uses its tracker, with the task list expanded for this frame.
+            auto* visibility =
+                reinterpret_cast<uint8_t*>(DT_CALLER_STACK) + gameBuild.taskVisibilityOffset;
+            savedTaskVisibility = *visibility;
+            *visibility = gameBuild.taskWidget ? 0 : 1;
+            temporaryTaskVisibility = visibility;
+        }
+    }
+    // Update the game's style before ImGui lays out widgets. Keep the saved size intact.
+    static float previousNative = 0.f;
+    const auto native = *reinterpret_cast<const float*>(base + gameBuild.nativeUiScale);
+    if (mainWindow && std::isfinite(native) && native > 0.f) {
+        const float current = previousNative == native ? appliedUiScale : native;
+        float target = native;
+        int width = 0, height = 0;
+        if (enabled && xr && xr->panel.swapchain && gameUi.windowSize(mainWindow, width, height))
+            target = dtvr::headsetUiScale(width, height, native);
+        if (target != current) {
+            reinterpret_cast<void (*)(float)>(base + gameBuild.setUiScale)(target);
+            log("VR UI scale %.2f (native %.2f, %dx%d)", target, native, width, height);
+        }
+        previousNative = native;
+        appliedUiScale = target;
+    }
+    uiNewFrameOriginal();
+}
+
+SiteJobs drawFullGameTasks(char* stack) {
+    // The verified gameplay function builds its world and the job selection in this frame.
+    auto* world =
+        reinterpret_cast<char*>((reinterpret_cast<uintptr_t>(stack) + 0x1b0cf) & ~uintptr_t{31});
+    const auto& jobs = at<dtvr::JobSelection>(world, 0x5d38);
+    std::array<uint8_t, 1024> fallback{};
+    const auto count = dtvr::jobVectorSize(jobs, 0xd0, fallback.size());
+    if (!count)
+        return SiteJobs::empty;
+    const auto selection =
+        dtvr::taskCardSelection(at<dtvr::JobSelection>(stack, 0xd90), fallback.data(), count);
+    using DrawTasks = float (*)(void*, bool, void*, void*, void*, float, const dtvr::JobSelection*,
+                                void*, const dtvr::JobSelection*);
+    const auto draw = reinterpret_cast<DrawTasks>(base + gameBuild.taskWidget);
+    draw(world + 0x5c68, at<uint8_t>(world, 0x15b68) != 0, world + 0x15b48, world + 0x23d0,
+         world + 0x15dd8, at<float>(world, 0x11560), &jobs, world + 0x2328, &selection);
+    return SiteJobs::available;
+}
+
+void finalizeUiHook() {
+    if (reinterpret_cast<uintptr_t>(DT_CALLER) - base == gameBuild.finalizePlayUiCaller) {
+        auto* stack = DT_CALLER_STACK;
+        auto& visibility = at<uint8_t>(stack, gameBuild.taskVisibilityOffset);
+        if (temporaryTaskVisibility == &visibility)
+            visibility = savedTaskVisibility;
+        temporaryTaskVisibility = nullptr;
+        pauseUiBuilt = at<uint8_t>(stack, gameBuild.taskWidget ? 0x9fa : 0x5ba) != 0;
+        if (taskUiRequested && !pauseUiBuilt) {
+            if (gameBuild.taskWidget) {
+                siteJobs = drawFullGameTasks(stack);
+            } else {
+                const auto* world = reinterpret_cast<const uint8_t*>(
+                    (reinterpret_cast<uintptr_t>(stack) + 0x1f8ef) & ~uintptr_t{31});
+                siteJobs = world[0x3dfc] ? SiteJobs::available : SiteJobs::empty;
+            }
+        }
+    }
+    finalizeUiOriginal();
+}
+
+void endRenderPassHook(void* pass) {
+    endRenderPassOriginal(pass);
+    if (!pass || pass != pendingUiDraw.pass)
+        return;
+    const auto draw = pendingUiDraw;
+    pendingUiDraw = {};
+    if (void* overlayPass =
+            gameUi.beginOverlay(windowFrame.command, windowFrame.window, draw.width, draw.height)) {
+        drawUiOriginal(draw.data, windowFrame.command, overlayPass, draw.pipeline);
+        endRenderPassOriginal(overlayPass);
+        windowFrame.overlay = true;
+    }
+}
+
+ID3D12Resource* nativeTexture(void* container) {
+    void* texture = container ? at<void*>(container, 0x28) : nullptr;
+    return texture ? at<ID3D12Resource*>(texture, 0x20) : nullptr;
+}
+
+std::optional<dtvr::UiPoint> updateMenuPointer(const dtvr::PanelLayout& layout, XrSpace space) {
+    if (!uiInputActive || !controllers || !frameInput.focused) {
+        gameUi.releasePointer();
+        return {};
+    }
+    unsigned hand = controllers->settings.swapHands ? 0 : 1;
+    XrPosef aim{};
+    if (!controllers->locateAim(hand, space, aim)) {
+        hand ^= 1;
+        if (!controllers->locateAim(hand, space, aim)) {
+            gameUi.releasePointer();
+            return {};
+        }
+    }
+    const auto hit = dtvr::hitPanel(aim, layout);
+    gameUi.updatePointer(windowFrame.window, hit, frameInput.hands[hand],
+                         frameInput.hands[hand ^ 1], xr->frame.predictedDisplayPeriod);
+    return hit;
+}
+
+bool submitHook(void* cmd) {
+    const bool present = cmd == windowFrame.command;
+    const bool scene = pendingCommand.load() == cmd;
+    if (!present && !scene)
+        return submitOriginal(cmd);
+
+    const bool stereo = stereoSubmitted || scene;
+    const auto task = stereo ? windowFrame.taskCrop : std::nullopt;
+    const bool canLayer = xr && xr->graphicsProperties.maxLayerCount >= 2;
+    const bool overlay = stereo && canLayer && windowFrame.overlay;
+    const bool desktop = !stereo || (!overlay && windowFrame.pauseMenu);
+    std::optional<dtvr::PanelLayout> panel;
+    if (present && frameDraw && xr && xr->panel.swapchain &&
+        (overlay || (desktop && windowFrame.texture))) {
+        auto* source = nativeTexture(overlay ? gameUi.overlayTexture() : windowFrame.texture);
+        auto* commands = at<ID3D12GraphicsCommandList*>(cmd, 0x120);
+        if (source && commands) {
+            try {
+                const auto desc = source->GetDesc();
+                if (desc.Width && desc.Width <= 16384 && desc.Height && desc.Height <= 16384) {
+                    if (desktop && !mainMenuPose)
+                        mainMenuPose = dtvr::menuPanelPose(xr->head.pose);
+                    const XrPosef headLocked{{0, 0, 0, 1}, {0, 0, -dtvr::panelDistance}};
+                    panel = dtvr::panelLayout(desktop ? *mainMenuPose : headLocked, xr->panel,
+                                              (unsigned)desc.Width, desc.Height, desktop, task);
+                    transfer->captureUi(commands, source);
+                }
+            } catch (const std::exception& error) {
+                panel.reset();
+                log("VR UI capture: %s", error.what());
+            }
+        }
+    }
+
+    const bool result = submitOriginal(cmd);
+    if (scene) {
+        pendingCommand.store(nullptr);
+        stereoSubmitted = result;
+    }
+    if (!present && windowFrame.command)
+        return result;
+    try {
+        if (xr && xr->frameBegun) {
+            if (!result || (panel && !panel->desktop && !stereoSubmitted))
+                panel.reset();
+            const bool showStereo = frameDraw && stereoSubmitted && (!panel || !panel->desktop);
+            const bool interactive = panel && (panel->desktop || windowFrame.captureInput);
+            if (showStereo && taskOpen && !tools && !windowFrame.captureInput && !task &&
+                siteJobs == SiteJobs::empty) {
+                transfer->showNoTasks();
+                taskOpen = false;
+                log("VR task card: site has no jobs");
+            }
+            if (interactive != uiInputActive)
+                log("VR UI controller focus: %s", interactive ? "menu or dialog" : "gameplay");
+            uiInputActive = interactive;
+            if (!showStereo || uiInputActive) {
+                virtualPad.neutral();
+                toolBelt = {};
+                tools.reset();
+            }
+            if ((frameDraw && !stereoSubmitted) || uiInputActive)
+                taskOpen = false;
+            if (showStereo)
+                mainMenuPose.reset();
+            else {
+                xr->trackingOrigin.reset();
+                vrRenderer = nullptr;
+            }
+            XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+            if (panel) {
+                quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                quad.space = panel->desktop ? xr->localSpace : xr->headSpace;
+                quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                quad.subImage.swapchain = xr->panel.swapchain;
+                quad.subImage.imageRect.extent = panel->pixels;
+                quad.pose = panel->pose;
+                quad.size = panel->size;
+            }
+            const auto pointer =
+                panel ? updateMenuPointer(*panel, quad.space) : std::optional<dtvr::UiPoint>{};
+            if (!panel)
+                gameUi.releasePointer();
+            if (uiInputActive) {
+                dtvr::PadState menuInput;
+                menuInput.keys = gameUi.keys();
+                virtualPad.publish(menuInput);
+            }
+            if (showStereo || panel)
+                transfer->submit(*xr, showStereo, panel ? &*panel : nullptr, pointer,
+                                 gameUi.pointerDown(), tools);
+            xr->endFrame(showStereo, panel ? &quad : nullptr);
+            if (showStereo || panel) {
+                static ULONGLONG started = 0, lastSubmit = 0;
+                static unsigned count = 0;
+                const auto now = GetTickCount64();
+                if (!started || now - lastSubmit > 1000) {
+                    started = now;
+                    count = 0;
+                }
+                lastSubmit = now;
+                if (++count >= 120) {
+                    log("VR submitted frame %llu; measured %.2f FPS; display period %.2f ms; TAA=%d; stereo=%d UI=%s",
+                        (unsigned long long)xr->frameCount,
+                        count * 1000. / std::max<ULONGLONG>(1, now - started),
+                        xr->frame.predictedDisplayPeriod / 1000000., antialiasing, showStereo,
+                        panel   ? (windowFrame.pauseMenu ? "pause"
+                                   : panel->desktop      ? "menu"
+                                   : task                ? "tasks"
+                                                         : "dialog")
+                        : tools ? "tools"
+                                : "none");
+                    count = 0;
+                    started = now;
+                }
+            }
+        }
+    } catch (const std::exception& error) {
+        resetVrFrame("VR submission error", error);
+    }
+    if (present) {
+        windowFrame = {};
+        pendingUiDraw = {};
+        taskUiRequested = pauseUiBuilt = false;
+        siteJobs = SiteJobs::unknown;
+    }
+    frameDraw = stereoSubmitted = false;
+    return result;
+}
+
+void renderStereo(void* renderer, void* cmd, void* world, const void* camera, float time,
+                  void* extra) {
+    using namespace dtvr;
+    if (!beginGameFrame(cmd)) {
+        virtualPad.neutral();
+        if (xr && xr->frameBegun && !windowFrame.command)
+            xr->endFrame(false);
+        renderOriginal(renderer, cmd, world, camera, time, extra);
+        return;
+    }
     const auto& layout = gameBuild.layout;
     uint64_t entity;
     std::memcpy(&entity, static_cast<const char*>(world) + layout.playerEntity, sizeof(entity));
@@ -345,14 +835,16 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     }
     auto& origin = xr->trackingOrigin;
     const auto previousGeneration = origin.generation;
-    if (!enabled || !draw ||
-        !origin.update(xr->head, xr->viewStateFlags, xr->frame.predictedDisplayTime)) {
+    if (!origin.update(xr->head, xr->viewStateFlags, xr->frame.predictedDisplayTime)) {
         origin.reset();
+        toolBelt = {};
         virtualPad.neutral();
-        xr->endFrame(false);
+        if (!windowFrame.command)
+            xr->endFrame(false);
         renderOriginal(renderer, cmd, world, camera, time, extra);
         return;
     }
+    updateControllers(true, world);
     if (origin.generation != previousGeneration) {
         transfer->resetHistory();
         log("Recentered headset at game camera: tracking origin=(%.3f %.3f %.3f)",
@@ -409,8 +901,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
                 eyeCamera.position[2], eye.position.x, eye.position.y, eye.position.z);
         }
         void* container = at<void*>(renderer, layout.colorTarget);
-        void* texture = container ? at<void*>(container, 0x28) : nullptr;
-        auto* resource = texture ? at<ID3D12Resource*>(texture, 0x20) : nullptr;
+        auto* resource = nativeTexture(container);
         auto* list = at<ID3D12GraphicsCommandList*>(cmd, 0x120);
         if (!resource || !list)
             throw std::runtime_error("Missing native color target or command list");
@@ -422,8 +913,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         transfer->capture(i, list, resource, state);
         if (antialiasing) {
             void* normalContainer = at<void*>(renderer, layout.normalTarget);
-            void* normalTexture = normalContainer ? at<void*>(normalContainer, 0x28) : nullptr;
-            auto* normals = normalTexture ? at<ID3D12Resource*>(normalTexture, 0x20) : nullptr;
+            auto* normals = nativeTexture(normalContainer);
             if (!normals)
                 throw std::runtime_error("Missing native normal/depth target");
             const auto normalUsage = at<uint32_t>(normalContainer, 8);
@@ -445,23 +935,7 @@ void renderHook(void* renderer, void* cmd, void* world, const void* camera, floa
         } catch (const std::exception& e) {
             eyeActive = false;
             activeEyeCamera = nullptr;
-            virtualPad.neutral();
-            log("VR rendering error: %s", e.what());
-            // Startup or a disconnected session can recover on a fresh instance.
-            // A partial recorded frame is left allocated until process exit.
-            if (xr && xr->frameBegun) {
-                xr.release();
-                transfer.release();
-                vrRequested = false;
-            } else {
-                controllers.reset();
-                transfer.reset();
-                xr.reset();
-                retryAfter = GetTickCount64() + 2000;
-            }
-            vrRenderer = nullptr;
-            if (xr)
-                xr->trackingOrigin.reset();
+            resetVrFrame("VR rendering error", e);
             renderOriginal(renderer, cmd, world, camera, time, extra);
         }
     } else {
@@ -469,7 +943,6 @@ void renderHook(void* renderer, void* cmd, void* world, const void* camera, floa
         // Only leaving the main renderer invalidates its tracking origin.
         if (xr && !eyeActive && renderer == vrRenderer)
             xr->trackingOrigin.reset();
-        virtualPad.neutral();
         renderOriginal(renderer, cmd, world, camera, time, extra);
     }
     sceneNumber = 0;
@@ -547,6 +1020,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     antialiasing = std::strcmp(setting, "1") == 0;
     debugInput = GetEnvironmentVariableA("DIRTTOWN_VR_DEBUG_INPUT", setting, sizeof(setting)) > 0 &&
                  std::strcmp(setting, "1") == 0;
+    gameUi.setup(base + gameBuild.sdlApiTable);
     const auto& hooks = gameBuild.hooks;
     bool ok = install(hooks.render, reinterpret_cast<void*>(renderHook),
                       reinterpret_cast<void**>(&renderOriginal));
@@ -572,6 +1046,21 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     ok = install(hooks.analog, reinterpret_cast<void*>(analogHook),
                  reinterpret_cast<void**>(&analogOriginal)) &&
          ok;
+    ok = install(hooks.acquireWindow, reinterpret_cast<void*>(acquireWindowHook),
+                 reinterpret_cast<void**>(&acquireWindowOriginal)) &&
+         ok;
+    ok = install(hooks.drawUi, reinterpret_cast<void*>(drawUiHook),
+                 reinterpret_cast<void**>(&drawUiOriginal)) &&
+         ok;
+    ok = install(hooks.endRenderPass, reinterpret_cast<void*>(endRenderPassHook),
+                 reinterpret_cast<void**>(&endRenderPassOriginal)) &&
+         ok;
+    ok = install(hooks.uiNewFrame, reinterpret_cast<void*>(uiNewFrameHook),
+                 reinterpret_cast<void**>(&uiNewFrameOriginal)) &&
+         ok;
+    ok = install(hooks.finalizeUi, reinterpret_cast<void*>(finalizeUiHook),
+                 reinterpret_cast<void**>(&finalizeUiOriginal)) &&
+         ok;
     if (!ok)
         return 1;
     vrRequested = GetEnvironmentVariableW(L"DIRTTOWN_VR_DIAGNOSTIC", nullptr, 0) == 0;
@@ -583,14 +1072,21 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
         _wfreopen((outputDirectory + L"vr-runtime.log").c_str(), L"w", stdout);
         _dup2(_fileno(stdout), _fileno(stderr));
         setvbuf(stdout, nullptr, _IONBF, 0);
-        log("OpenXR will connect when the playable scene loads; automatic reconnect enabled.");
+        log("OpenXR will connect when the game window starts rendering; automatic reconnect enabled.");
     }
     auto result = MH_EnableHook(MH_ALL_HOOKS);
     log("Enable hooks: %s", MH_StatusToString(result));
     return result == MH_OK ? 0 : 1;
 }
-BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH)
         DisableThreadLibraryCalls(module);
+    if (reason == DLL_PROCESS_DETACH && reserved) {
+        // The process is exiting under the loader lock. Let the OS and runtime
+        // reclaim resources, including the loader's already-shutting-down state.
+        controllers.release();
+        transfer.release();
+        xr.release();
+    }
     return TRUE;
 }

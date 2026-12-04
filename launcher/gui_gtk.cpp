@@ -339,7 +339,7 @@ class GtkApp {
         button(row, "Test graphics", "gpu-test");
         openButton(row, "Open logs", model.dirs.logs);
         auto help = label(
-            "After launching, load a site on your monitor. Menus and HUD stay on the monitor.\nRight stick: look while walking; control the implement in a dozer or loader.");
+            "In the headset, point at the menu and press the trigger to select a site.\nUse the right stick to look around or control a dozer or loader implement.");
         style(help, "muted");
         gtk_box_pack_start(GTK_BOX(diagnosticsBox), help, FALSE, FALSE, 0);
         row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
