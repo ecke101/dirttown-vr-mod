@@ -608,20 +608,22 @@ void uiNewFrameHook() {
 
 SiteJobs drawFullGameTasks(char* stack) {
     // The verified gameplay function builds its world and the job selection in this frame.
-    auto* world =
-        reinterpret_cast<char*>((reinterpret_cast<uintptr_t>(stack) + 0x1b0cf) & ~uintptr_t{31});
-    const auto& jobs = at<dtvr::JobSelection>(world, 0x5d38);
+    const auto& layout = gameBuild.taskCard;
+    auto* world = reinterpret_cast<char*>(
+        (reinterpret_cast<uintptr_t>(stack) + layout.worldFromStack) & ~uintptr_t{31});
+    const auto& jobs = at<dtvr::JobSelection>(world, layout.jobs);
     std::array<uint8_t, 1024> fallback{};
     const auto count = dtvr::jobVectorSize(jobs, 0xd0, fallback.size());
     if (!count)
         return SiteJobs::empty;
-    const auto selection =
-        dtvr::taskCardSelection(at<dtvr::JobSelection>(stack, 0xd90), fallback.data(), count);
+    const auto selection = dtvr::taskCardSelection(
+        at<dtvr::JobSelection>(stack, layout.selectionFromStack), fallback.data(), count);
     using DrawTasks = float (*)(void*, bool, void*, void*, void*, float, const dtvr::JobSelection*,
                                 void*, const dtvr::JobSelection*);
     const auto draw = reinterpret_cast<DrawTasks>(base + gameBuild.taskWidget);
-    draw(world + 0x5c68, at<uint8_t>(world, 0x15b68) != 0, world + 0x15b48, world + 0x23d0,
-         world + 0x15dd8, at<float>(world, 0x11560), &jobs, world + 0x2328, &selection);
+    draw(world + layout.widgetState, at<uint8_t>(world, layout.active) != 0, world + layout.arg3,
+         world + 0x23d0, world + layout.arg5, at<float>(world, layout.arg6), &jobs, world + 0x2328,
+         &selection);
     return SiteJobs::available;
 }
 
@@ -632,7 +634,7 @@ void finalizeUiHook() {
         if (temporaryTaskVisibility == &visibility)
             visibility = savedTaskVisibility;
         temporaryTaskVisibility = nullptr;
-        pauseUiBuilt = at<uint8_t>(stack, gameBuild.taskWidget ? 0x9fa : 0x5ba) != 0;
+        pauseUiBuilt = at<uint8_t>(stack, gameBuild.pauseVisibilityOffset) != 0;
         if (taskUiRequested && !pauseUiBuilt) {
             if (gameBuild.taskWidget) {
                 siteJobs = drawFullGameTasks(stack);

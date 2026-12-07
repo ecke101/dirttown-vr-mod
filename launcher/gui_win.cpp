@@ -1,18 +1,27 @@
 #include "gui.hpp"
+#include "resource.h"
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <functional>
 #include <fstream>
 
 namespace launcher {
+static void openReleases(HWND parent) {
+    const auto url = wide(releasesUrl);
+    if ((INT_PTR)ShellExecuteW(parent, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32)
+        MessageBoxW(parent, (L"Open this address in your browser:\n" + url).c_str(),
+                    L"Check for updates", MB_OK | MB_ICONINFORMATION);
+}
+
 class WindowsApp {
     GuiModel model;
     HWND window = nullptr, game = nullptr, runtime = nullptr, scale = nullptr, graphics = nullptr,
          controllers = nullptr, taa = nullptr, status = nullptr, resolution = nullptr;
     HFONT font = nullptr, titleFont = nullptr, launchFont = nullptr;
     HBRUSH background = CreateSolidBrush(RGB(247, 248, 246));
-    HWND launch = nullptr, advancedToggle = nullptr, diagnosticsToggle = nullptr;
+    HWND launch = nullptr, advancedToggle = nullptr, diagnosticsToggle = nullptr, updates = nullptr;
     bool failed = false, advancedOpen = false, diagnosticsOpen = false, smokeExpanded = false;
     int scroll = 0;
     enum Section { Main, Advanced, DiagnosticsToggle, Diagnostics, Footer };
@@ -42,12 +51,18 @@ class WindowsApp {
         if (value(w) != s)
             SetWindowTextW(w, wide(s).c_str());
     }
+    void setFailed(bool value) {
+        if (failed != value) {
+            failed = value;
+            layout();
+        }
+    }
     void attempt(const std::function<void()>& fn) {
         try {
             fn();
         } catch (const std::exception& e) {
             model.status = e.what();
-            failed = true;
+            setFailed(true);
             set(status, model.status);
             InvalidateRect(status, nullptr, TRUE);
         }
@@ -87,7 +102,9 @@ class WindowsApp {
             return;
         RECT client;
         GetClientRect(window, &client);
-        const int content = 630 + (advancedOpen ? 128 : 0) + (diagnosticsOpen ? 128 : 0);
+        const int errorHeight = failed ? 40 : 0;
+        const int content =
+            630 + errorHeight + (advancedOpen ? 128 : 0) + (diagnosticsOpen ? 128 : 0);
         SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
         info.nMax = px(content) - 1;
         info.nPage = client.bottom;
@@ -99,9 +116,12 @@ class WindowsApp {
         const int extra = client.right - px(740);
         for (const auto& item : items) {
             const bool visible = (item.section != Advanced || advancedOpen) &&
-                                 (item.section != Diagnostics || diagnosticsOpen);
+                                 (item.section != Diagnostics || diagnosticsOpen) &&
+                                 (item.hwnd != updates || failed);
             ShowWindow(item.hwnd, visible ? SW_SHOW : SW_HIDE);
             int y = item.y;
+            if (item.y >= 316)
+                y += errorHeight;
             if (item.section >= DiagnosticsToggle && advancedOpen)
                 y += 128;
             if (item.section == Footer && diagnosticsOpen)
@@ -230,8 +250,10 @@ class WindowsApp {
         else if (id >= 201 && id <= 204) {
             const char* names[] = {"runtime", "launch", "probe", "gpu-test"};
             model.start(names[id - 201], preferences());
-            failed = false;
+            setFailed(false);
             refresh();
+        } else if (id == IDC_CHECK_UPDATES) {
+            openReleases(window);
         } else if (id == 205)
             openPath(model.dirs.config / "controls.ini");
         else if (id == 206)
@@ -289,7 +311,7 @@ class WindowsApp {
                 } else
                     self->attempt([&] {
                         if (self->model.poll())
-                            self->failed = false;
+                            self->setFailed(false);
                         self->refresh();
                     });
                 return 0;
@@ -389,6 +411,8 @@ class WindowsApp {
         actions.push_back(add(L"BUTTON", L"Detect headset", WS_TABSTOP, 201, 524, 190, 188, 56,
                               false, Main, false, true));
         status = add(L"STATIC", L"", 0, 0, 28, 262, 684, 48, false, Main, true);
+        updates =
+            add(L"BUTTON", L"Check for updates", WS_TABSTOP, IDC_CHECK_UPDATES, 28, 310, 168, 34);
         add(L"STATIC", L"Display & controls", 0, 0, 28, 326, 400, 24);
         add(L"BUTTON", L"Controller settings...", WS_TABSTOP, 205, 530, 316, 182, 34, false, Main,
             false, true);
@@ -491,7 +515,30 @@ int gui(const Paths& dirs, Config config, bool smoke) {
     CoUninitialize();
     return code;
 }
+static INT_PTR CALLBACK errorDialogProc(HWND dialog, UINT event, WPARAM w, LPARAM l) {
+    if (event == WM_INITDIALOG) {
+        SetDlgItemTextW(dialog, IDC_ERROR_MESSAGE, reinterpret_cast<LPCWSTR>(l));
+        SetFocus(GetDlgItem(dialog, IDOK));
+        return FALSE;
+    }
+    if (event == WM_COMMAND) {
+        switch (LOWORD(w)) {
+        case IDC_CHECK_UPDATES:
+            openReleases(dialog);
+            return TRUE;
+        case IDOK:
+        case IDCANCEL:
+            EndDialog(dialog, 0);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
 void guiError(const std::string& message) {
-    MessageBoxW(nullptr, wide(message).c_str(), L"Dirt Town VR", MB_OK | MB_ICONERROR);
+    const auto detail = wide(message);
+    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_LAUNCHER_ERROR), nullptr,
+                        errorDialogProc, reinterpret_cast<LPARAM>(detail.c_str())) == -1)
+        MessageBoxW(nullptr, (detail + L"\n\n" + wide(releasesUrl)).c_str(), L"Dirt Town VR",
+                    MB_OK | MB_ICONERROR);
 }
 } // namespace launcher

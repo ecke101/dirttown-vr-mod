@@ -156,7 +156,8 @@ bool matches(const GameImage& image, uint32_t rva, const CodeSignature& signatur
     return picosha2::hash256_hex_string(code) == signature.digest;
 }
 
-uint32_t findFunction(const GameImage& image, const CodeSignature& signature, const char* name) {
+uint32_t findOptionalFunction(const GameImage& image, const CodeSignature& signature,
+                              const char* name) {
     uint32_t match = 0;
     for (const auto& function : image.functions) {
         if (function.size != signature.size || !matches(image, function.rva, signature))
@@ -165,6 +166,11 @@ uint32_t findFunction(const GameImage& image, const CodeSignature& signature, co
             throw std::runtime_error(std::string("Ambiguous ") + name);
         match = function.rva;
     }
+    return match;
+}
+
+uint32_t findFunction(const GameImage& image, const CodeSignature& signature, const char* name) {
+    const auto match = findOptionalFunction(image, signature, name);
     if (!match)
         throw std::runtime_error(std::string("Missing ") + name);
     return match;
@@ -230,16 +236,62 @@ void resolveSdl(const GameImage& image, GameBuild& build) {
     build.hooks.keyboard = keyboard;
 }
 
-void checkBindings(const GameImage& image, uint32_t analog, bool full) {
+// Each renderer fingerprint selects a coherent set of code and layout checks.
+// Call operands are offsets within the corresponding fingerprinted functions.
+struct GameProfile {
+    GameEdition edition;
+    CodeSignature render, resize, targets, view;
+    CodeSignature analog, onFoot, walkerLookup, findLoader, findDozer, selectTool;
+    CodeSignature play1, play2, playUi, syncUiScale;
+    uint32_t firstRenderCall, secondRenderCall, projectionCall, viewCall;
+    uint32_t newFrameCall, finalizeCall, taskCall, taskVisibility, pauseVisibility;
+    std::array<uint32_t, 4> bindingRows;
+    GameLayout layout;
+    TaskCardLayout taskCard;
+};
+
+constexpr GameProfile profiles[]{
+    {GameEdition::demo,
+     demoRenderCode, demoResizeCode, demoTargetsCode, {},
+     demoAnalogCode, demoOnFootCode, {}, demoFindLoaderCode, demoFindDozerCode, demoSelectToolCode,
+     demoPlay1Code, demoPlay2Code, demoPlayUiCode, syncUiScaleCode,
+     0x152, 0x2e7, 0x1e9, 0,
+     0x4d94, 0x5612, 0, 0x5be, 0x5ba,
+     {0x380, 0x3b8, 0x968, 0x9a0},
+     {demoViewSize, 0x100, 0x9f0, 0x108, 0xeaa0, 0xe8c0, 0xc618, 0xc620, 0xc748},
+     {}},
+    {GameEdition::full, // 27140130
+     fullRenderCode, fullResizeCode, fullTargetsCode, fullViewCode,
+     fullAnalogCode, fullOnFootCode, fullWalkerLookupCode, fullFindLoaderCode, fullFindDozerCode,
+     fullSelectToolCode,
+     fullPlay1Code, fullPlay2Code, fullPlayUiCode, syncUiScaleCode,
+     0x258, 0x153, 0x7b5, 0x3faa,
+     0x7ca6, 0x874b, 0x11c44, 0x9ff, 0x9fa,
+     {0x480, 0x4c8, 0xe58, 0xea0},
+     {fullViewSize, 0x138, 0xb40, 0x140, 0x1506c, 0x14c60, 0x11808, 0x11810, 0x119a8},
+     {0x1b0cf, 0xd90, 0x5d38, 0x5c68, 0x15b68, 0x15b48, 0x15dd8, 0x11560}},
+    {GameEdition::full, // 27184849
+     build27184849RenderCode, fullResizeCode, build27184849TargetsCode, build27184849ViewCode,
+     build27184849AnalogCode, build27184849OnFootCode, build27184849WalkerLookupCode,
+     build27184849FindLoaderCode, build27184849FindDozerCode, build27184849SelectToolCode,
+     build27184849Play1Code, build27184849Play2Code, build27184849PlayUiCode,
+     build27184849SyncUiScaleCode,
+     0x258, 0x293, 0x7ce, 0x4008,
+     0x7f0b, 0x97ab, 0x110b9, 0xa4e, 0xa49,
+     {0x600, 0x660, 0x1380, 0x13e0},
+     {fullViewSize, 0x138, 0xb88, 0x140, 0x152ec, 0x14ee0, 0x119e0, 0x119e8, 0x11bb0},
+     {0x1ac5f, 0xda0, 0x5d98, 0x5cc8, 0x15f08, 0x15ee8, 0x16360, 0x1173c}},
+};
+
+void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& profile) {
     // Following the analog routine's table reference confirms the channels
     // consumed by the controller hook even if data and code moved separately.
-    const auto table = image.relative(analog + (full ? 0x126 : 0xc4));
+    const auto table =
+        image.relative(analog + (profile.edition == GameEdition::full ? 0x126 : 0xc4));
     constexpr std::array<std::string_view, 4> names{"loader.lift", "loader.curl",
                                                     "dozer.blade_angle", "dozer.blade_pitch"};
-    constexpr std::array<unsigned, 4> demoRows{0x380, 0x3b8, 0x968, 0x9a0};
-    constexpr std::array<unsigned, 4> fullRows{0x480, 0x4c8, 0xe58, 0xea0};
     for (size_t i = 0; i < names.size(); ++i) {
-        const auto row = table + (full ? fullRows[i] : demoRows[i]);
+        const auto row = table + profile.bindingRows[i];
         const auto entry = image.region(row - 8, 0x2b, readable);
         const auto address = read<uint64_t>(entry, 0);
         if (address < image.base || address - image.base > UINT32_MAX)
@@ -252,22 +304,20 @@ void checkBindings(const GameImage& image, uint32_t analog, bool full) {
     }
 }
 
-GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
-    const bool full = edition == GameEdition::full;
+GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint32_t renderer) {
+    const bool full = profile.edition == GameEdition::full;
     GameBuild build{};
-    build.edition = edition;
-    build.layout = full ? GameLayout{fullViewSize, 0x138,   0xb40,   0x140,  0x1506c,
-                                     0x14c60,      0x11808, 0x11810, 0x119a8}
-                        : GameLayout{demoViewSize, 0x100,  0x9f0,  0x108, 0xeaa0,
-                                     0xe8c0,       0xc618, 0xc620, 0xc748};
+    build.edition = profile.edition;
+    build.layout = profile.layout;
+    build.taskCard = profile.taskCard;
     auto& hooks = build.hooks;
-    hooks.render = findFunction(image, full ? fullRenderCode : demoRenderCode, "world renderer");
+    hooks.render = renderer;
     hooks.vertex = findFunction(image, vertexCode, "vertex uniforms");
     hooks.fragment = findFunction(image, fragmentCode, "fragment uniforms");
     hooks.projection = findFunction(image, projectionCode, "camera projection");
     hooks.submit = findFunction(image, submitCode, "D3D12 submission");
-    hooks.resize = findFunction(image, full ? fullResizeCode : demoResizeCode, "render resize");
-    hooks.analog = findFunction(image, full ? fullAnalogCode : demoAnalogCode, "analog input");
+    hooks.resize = findFunction(image, profile.resize, "render resize");
+    hooks.analog = findFunction(image, profile.analog, "analog input");
     hooks.drawUi = findFunction(image, drawUiCode, "ImGui GPU draw");
     // Both getters in the verified draw function must point to the same ImGui context.
     const auto contextGetter = image.relative(hooks.drawUi + 0xbe);
@@ -283,50 +333,46 @@ GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
         throw std::runtime_error("Invalid ImGui context pointer");
     hooks.uiNewFrame = findFunction(image, uiNewFrameCode, "ImGui SDL frame");
     hooks.finalizeUi = findFunction(image, finalizeUiCode, "ImGui frame finalization");
-    const auto playUi = findFunction(image, full ? fullPlayUiCode : demoPlayUiCode, "gameplay UI");
-    const auto newFrameOperand = playUi + (full ? 0x7ca6 : 0x4d94);
+    const auto playUi = findFunction(image, profile.playUi, "gameplay UI");
+    const auto newFrameOperand = playUi + profile.newFrameCall;
     checkTarget(image, newFrameOperand, hooks.uiNewFrame, "gameplay ImGui frame");
-    const auto finalizeOperand = playUi + (full ? 0x874b : 0x5612);
+    const auto finalizeOperand = playUi + profile.finalizeCall;
     checkTarget(image, finalizeOperand, hooks.finalizeUi, "gameplay ImGui finalization");
     build.playUiCaller = newFrameOperand + 4;
     build.finalizePlayUiCaller = finalizeOperand + 4;
-    build.taskVisibilityOffset = full ? 0x9ff : 0x5be;
+    build.taskVisibilityOffset = profile.taskVisibility;
+    build.pauseVisibilityOffset = profile.pauseVisibility;
     if (full) {
         build.taskWidget = findFunction(image, fullTaskWidgetCode, "gameplay task widget");
-        checkTarget(image, playUi + (0x7a20d3 - 0x790490) + 1, build.taskWidget,
-                    "gameplay task widget");
+        checkTarget(image, playUi + profile.taskCall, build.taskWidget, "gameplay task widget");
     }
-    const auto syncUiScale = findFunction(image, syncUiScaleCode, "UI scale update");
+    const auto syncUiScale = findFunction(image, profile.syncUiScale, "UI scale update");
     build.setUiScale = image.relative(syncUiScale + 0x78);
     checkFunction(image, build.setUiScale, setUiScaleCode, "UI scale setter");
     build.nativeUiScale = image.relative(syncUiScale + 0xa5);
     if (image.relative(syncUiScale + 0x4f) != build.nativeUiScale ||
         !image.mappedRegion(build.nativeUiScale, sizeof(float), readable | writable))
         throw std::runtime_error("Invalid native UI scale cache");
-    build.onFoot = findFunction(image, full ? fullOnFootCode : demoOnFootCode, "walker check");
-    build.selectTool =
-        findFunction(image, full ? fullSelectToolCode : demoSelectToolCode, "tool selection");
-    build.findLoader =
-        findFunction(image, full ? fullFindLoaderCode : demoFindLoaderCode, "loader lookup");
-    build.findDozer =
-        findFunction(image, full ? fullFindDozerCode : demoFindDozerCode, "dozer lookup");
+    build.onFoot = findFunction(image, profile.onFoot, "walker check");
+    build.selectTool = findFunction(image, profile.selectTool, "tool selection");
+    build.findLoader = findFunction(image, profile.findLoader, "loader lookup");
+    build.findDozer = findFunction(image, profile.findDozer, "dozer lookup");
 
-    const auto first =
-        findFunction(image, full ? fullPlay1Code : demoPlay1Code, "play render caller");
-    const auto second =
-        findFunction(image, full ? fullPlay2Code : demoPlay2Code, "alternate play render caller");
-    const auto firstOperand = first + (full ? 0x258 : 0x152);
-    const auto secondOperand = second + (full ? 0x153 : 0x2e7);
+    const auto first = findFunction(image, profile.play1, "play render caller");
+    const auto second = findFunction(image, profile.play2, "alternate play render caller");
+    const auto firstOperand = first + profile.firstRenderCall;
+    const auto secondOperand = second + profile.secondRenderCall;
     checkTarget(image, firstOperand, hooks.render, "play renderer");
     checkTarget(image, secondOperand, hooks.render, "alternate play renderer");
     build.playCallers = {firstOperand + 4, secondOperand + 4};
 
-    checkTarget(image, hooks.render + (full ? 0x7b5 : 0x1e9), hooks.projection, "projection");
-    checkFunction(image, image.relative(hooks.resize + 0x80),
-                  full ? fullTargetsCode : demoTargetsCode, "render target setup");
+    checkTarget(image, hooks.render + profile.projectionCall, hooks.projection, "projection");
+    checkFunction(image, image.relative(hooks.resize + 0x80), profile.targets,
+                  "render target setup");
     if (full) {
-        checkFunction(image, image.relative(hooks.render + 0x3faa), fullViewCode, "view uniforms");
-        checkFunction(image, image.relative(build.onFoot + 0x4d), fullWalkerLookupCode,
+        checkFunction(image, image.relative(hooks.render + profile.viewCall), profile.view,
+                      "view uniforms");
+        checkFunction(image, image.relative(build.onFoot + 0x4d), profile.walkerLookup,
                       "walker collection lookup");
         const auto loader = image.relative(build.findLoader + 0x14);
         checkFunction(image, loader, fullLoaderLookupCode, "loader collection lookup");
@@ -335,7 +381,7 @@ GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
                       "dozer collection lookup");
     }
 
-    checkBindings(image, hooks.analog, full);
+    checkBindings(image, hooks.analog, profile);
     resolveSdl(image, build);
     return build;
 }
@@ -343,23 +389,19 @@ GameBuild resolveEdition(const GameImage& image, GameEdition edition) {
 
 GameBuild resolveGame(std::string_view bytes, uintptr_t mappedBase) {
     const GameImage image(bytes, mappedBase);
-    GameBuild result{};
-    unsigned matches = 0;
-    std::string errors;
-    for (auto edition : {GameEdition::full, GameEdition::demo}) {
-        try {
-            result = resolveEdition(image, edition);
-            ++matches;
-        } catch (const std::exception& e) {
-            errors += edition == GameEdition::full ? " Full game: " : " Demo: ";
-            errors += e.what();
-            errors += '.';
-        }
+    const GameProfile* selected = nullptr;
+    uint32_t renderer = 0;
+    for (const auto& profile : profiles) {
+        const auto candidate = findOptionalFunction(image, profile.render, "world renderer");
+        if (!candidate)
+            continue;
+        if (selected)
+            throw std::runtime_error("Ambiguous world renderer");
+        selected = &profile;
+        renderer = candidate;
     }
-    if (matches == 1)
-        return result;
-    if (matches > 1)
-        throw std::runtime_error("Conflicting game layout matches");
-    throw std::runtime_error("VR signatures did not match." + errors);
+    if (!selected)
+        throw std::runtime_error("VR signatures did not match. Missing world renderer.");
+    return resolveHooks(image, *selected, renderer);
 }
 } // namespace dtvr
