@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the VR code fingerprints from the two locally owned reference builds."""
+"""Regenerate the VR code fingerprints from locally owned reference builds."""
 
 import argparse
 from hashlib import sha256
@@ -34,6 +34,19 @@ FULL = {
     "syncUiScale": 0x7B9490, "setUiScale": 0x12924C0,
     "playUi": 0x790490, "finalizeUi": 0x17A1FB0,
     "taskWidget": 0x1231AD0, "selectTool": 0xCAA520,
+}
+FULL_27184849 = {
+    "render": 0xC243E0, "vertex": 0x13E9660, "fragment": 0x13E9720,
+    "projection": 0xB9150, "resize": 0xBEB370, "submit": 0x1521580,
+    "analog": 0x96A0, "onFoot": 0xC946E0, "findLoader": 0xC93830,
+    "findDozer": 0xC941C0, "play1": 0x796940, "play2": 0x83A6A0,
+    "targets": 0xBEB0E0, "view": 0xC094D0, "walkerLookup": 0xC809B0,
+    "loaderLookup": 0xC7F810, "dozerLookup": 0xC7DA50,
+    "sdlInit": 0x13B32F0, "sdlPopulate": 0x13AE5C0,
+    "drawUi": 0x189D890, "uiNewFrame": 0x189C380,
+    "syncUiScale": 0x7ECE60, "setUiScale": 0x1304F00,
+    "playUi": 0x7C18B0, "finalizeUi": 0x18152F0,
+    "taskWidget": 0x12A2A70, "selectTool": 0xCF56C0,
 }
 
 # Each row describes a verified SDL API slot. The first two operands belong
@@ -135,14 +148,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("demo", type=Path, help="Dirt Town Demo Steam build 26690600")
     parser.add_argument("full", type=Path, help="Dirt Town Steam build 27140130")
+    parser.add_argument("full_27184849", type=Path, help="Dirt Town Steam build 27184849")
     args = parser.parse_args()
     demo = Image(args.demo, "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
     full = Image(args.full, "2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee")
+    updated = Image(args.full_27184849, "7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140")
     demo_code = {name: demo.fingerprint(rva) for name, rva in DEMO.items()}
     full_code = {name: full.fingerprint(rva) for name, rva in FULL.items()}
     print("""#pragma once
 
-// Function fingerprints from Demo build 26690600 and full-game build 27140130.
+// Generated from Demo build 26690600 and full-game builds 27140130 and 27184849.
 // The masks skip four-byte RIP-relative operands and branches leaving a
 // function. All other bytes, including stack/object offsets and branches
 // inside the function, participate in the hash.
@@ -156,14 +171,21 @@ namespace dtvr {""")
             if name not in common:
                 emit_signature(edition + name[0].upper() + name[1:] + "Code", signature)
 
-    # Both editions share the same SDL code, including its table writer.
-    if not {"sdlInit", "sdlPopulate"} <= common:
+    updated_code = {name: updated.fingerprint(rva) for name, rva in FULL_27184849.items()}
+    for name, signature in updated_code.items():
+        if signature != full_code[name]:
+            emit_signature("build27184849" + name[0].upper() + name[1:] + "Code", signature)
+
+    if not {"sdlInit", "sdlPopulate"} <= common or any(
+        updated_code[name] != full_code[name] for name in ("sdlInit", "sdlPopulate")
+    ):
         raise ValueError("SDL table initialization differs between the reference builds")
     rows = []
     identities = set()
     for name, slot, dispatch, initialize, source, store, indirect in SDL_APIS:
         profiles = []
-        for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60)):
+        for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60),
+                                       (updated, FULL_27184849, 0x1B5D040)):
             init, populate = routines["sdlInit"], routines["sdlPopulate"]
             wrapper = image.pointer(table + slot * 8)
             if (image.relative(init + 0x106) != table or image.relative(init + 0xa8) != table
@@ -176,7 +198,7 @@ namespace dtvr {""")
             implementation = image.pointer(target) if indirect else target
             profiles.append((image.fingerprint(wrapper), image.fingerprint(implementation)))
         wrapper_code, implementation_code = profiles[0]
-        if profiles[0] != profiles[1] or implementation_code in identities:
+        if len(set(profiles)) != 1 or implementation_code in identities:
             raise ValueError(f"SDL implementation identity is ambiguous for {name}")
         identities.add(implementation_code)
         emit_signature(f"sdl{name}Wrapper", wrapper_code)

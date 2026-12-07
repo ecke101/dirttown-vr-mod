@@ -8,7 +8,7 @@ class GtkApp {
     GtkWidget *window = nullptr, *game = nullptr, *proton = nullptr, *runtime = nullptr,
               *scale = nullptr, *graphics = nullptr;
     GtkWidget *controllers = nullptr, *taa = nullptr, *status = nullptr, *resolution = nullptr;
-    GtkWidget *statusBox = nullptr, *errorLogs = nullptr, *launch = nullptr;
+    GtkWidget *statusBox = nullptr, *errorActions = nullptr, *launch = nullptr;
     GtkWidget *advanced = nullptr, *diagnostics = nullptr;
     bool failed = false;
     std::vector<GtkWidget*> actions;
@@ -52,7 +52,7 @@ class GtkApp {
             gtk_style_context_add_class(context, "error");
         else
             gtk_style_context_remove_class(context, "error");
-        gtk_widget_set_visible(errorLogs, failed);
+        gtk_widget_set_visible(errorActions, failed);
         const auto label =
             model.resolution(scales.at((size_t)gtk_combo_box_get_active(GTK_COMBO_BOX(scale))));
         if (label != gtk_label_get_text(GTK_LABEL(resolution)))
@@ -253,16 +253,21 @@ class GtkApp {
         gtk_widget_set_can_default(launch, TRUE);
         gtk_widget_grab_default(launch);
         button(row, "Detect headset", "runtime");
-        statusBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        statusBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
         style(statusBox, "status");
         gtk_box_pack_start(GTK_BOX(box), statusBox, FALSE, FALSE, 0);
         status = label(model.status.c_str());
         gtk_label_set_max_width_chars(GTK_LABEL(status), 64);
         gtk_label_set_selectable(GTK_LABEL(status), TRUE);
         gtk_box_pack_start(GTK_BOX(statusBox), status, TRUE, TRUE, 0);
-        errorLogs = openButton(statusBox, "Open logs", model.dirs.logs);
-        style(errorLogs, "quiet");
-        gtk_widget_set_no_show_all(errorLogs, TRUE);
+        errorActions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_pack_start(GTK_BOX(statusBox), errorActions, FALSE, FALSE, 0);
+        style(openButton(errorActions, "Open logs", model.dirs.logs), "quiet");
+        auto updates = gtk_link_button_new_with_label(releasesUrl, "Check for updates");
+        style(updates, "quiet");
+        gtk_box_pack_start(GTK_BOX(errorActions), updates, FALSE, FALSE, 0);
+        gtk_widget_show_all(errorActions);
+        gtk_widget_set_no_show_all(errorActions, TRUE);
         auto options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
         style(options, "card");
         gtk_box_pack_start(GTK_BOX(box), options, FALSE, FALSE, 0);
@@ -417,6 +422,11 @@ void guiError(const std::string& message) {
         return;
     auto dialog = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR,
                                          GTK_BUTTONS_CLOSE, "%s", message.c_str());
+    auto updates = gtk_link_button_new_with_label(releasesUrl, "Check for updates");
+    gtk_widget_set_halign(updates, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(dialog))),
+                       updates, FALSE, FALSE, 0);
+    gtk_widget_show(updates);
     gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
 }

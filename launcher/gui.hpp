@@ -3,6 +3,8 @@
 #include <memory>
 #include <cmath>
 namespace launcher {
+inline constexpr char releasesUrl[] = "https://github.com/ecke101/dirttown-vr-mod/releases";
+
 struct GuiModel {
     Paths dirs;
     Config config;

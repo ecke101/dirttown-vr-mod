@@ -1,6 +1,6 @@
 #pragma once
 
-// Function fingerprints from Demo build 26690600 and full-game build 27140130.
+// Generated from Demo build 26690600 and full-game builds 27140130 and 27184849.
 // The masks skip four-byte RIP-relative operands and branches leaving a
 // function. All other bytes, including stack/object offsets and branches
 // inside the function, participate in the hash.
@@ -243,6 +243,98 @@ inline constexpr CodeSignature fullTaskWidgetCode{2936,
 
 inline constexpr CodeSignature fullSelectToolCode{1411,
     "31a992548640e0e7f2f590222c61506720b9b094ead341adc5a279c7d15ea054",
+    "QqcNBe5/ZE+/ISEJBZ/Sj5cESDIPE6/aEzBbEGOBQnEjDBWIE/IEdB"};
+
+inline constexpr CodeSignature build27184849RenderCode{62140,
+    "76216514648177604ed1c46e9ee73c52697fd5e6babb74a622f7e6efa9bf6c1c",
+    "S////////bb///S/////////G///C//S/Y//tEFWoEV//fqi//pZsEN//RFa7EME///wMUUUUMMU//El/r//t/j/7///"
+    "///F///G///6///////K///////+6s/////////Uln//Y/w/wnVWZ/////////c/5//3/6///Z/zz////lkEHE/I///I"
+    "5/VGEN//o/pFa/adn////Udf/n///////eJ/nE//tnSRUv////gJ/bE///vnSRUv///////lJ/nE/g//EnSRU/La/U//"
+    "//t//lJ/rE/2nSRU///l/F/AJ//PU/4nSRU//QnSRU//f/YWS/PUfxVSJ/oE/Kfc/M/BoVSJ//fk7h////UQ//1/Z//W"
+    "PMb/YF//qZC//C/G/jW/lYIEkE//m/W///wOOOOOOh//1V/////E//K/w///L/pk/p/o///FIJ/V/L//G/////W//T//"
+    "///G9h5bfQM/4///j/N//K//RnVOU/OOSJ/VEv//XnVOU/OOSJ/VE/eZE/QML4Z32LE/0/pJ//SMLZaU///hSr/2//tc"
+    "a/Nq//////62LE/0//CVs/cWB/Pu/P/X8///QZXX/r////FZXX/////T/6JLJNEMI/GVkL///d////7qENNNNN///c/V"
+    "///z/Rt//wxNNNNNN//s//L///s/Ht//4xNNNNNN////L///s/Pt/2Km/jP7MQz/a/WJJ///2dc//uX/3dn/slMBX///"
+    "////D//h/E/i//IRd/nf///Hs//////vEPSd7//////b///VJ//IHSyUUtu/Fb/J/K/P9d/oZX6MMkXYx/r/L//d//r/"
+    "R///c/E/t/HvMXZ2qTZ/aOc/J/Ml///////////////////////////////////////y//E1//fMM//A/P/Jj/Fj/QuE"
+    "ggcs/6Zn/Rg//IcUv/Fk3/Pc/dTZXc8/G///T/V6jc/FZc/s2/Ql3l6gqZba0MM/8W/iMSyUUtL/q/FZXnMMkXb/q/S1"
+    "+W/w//K/o//////////G//l////t//0/Ph/PmiMMXZjt//qX6//P4/YVG///P////N///K/N////y//////uZXa4M/UE"
+    "MEE/Dop/3/D/aS//////Y/I1T///////////AgE/////////////UlvcUkbu/bsO/8/VM//t/dg/UZ//cJ/////////q"
+    "Z//Cg/U//0dc7d/Ci/////////Nl/5cU/D/FLncgcU/ub/Fab/g////ErS/T/0///e//Gj//7/dgcU//SwU/ykt/MXX/"
+    "/////////f/hE///YerE/////////////////fdVVhJWy///////////3SkEJJEDEDETEXPIBDMsf+"};
+
+inline constexpr CodeSignature build27184849AnalogCode{1596,
+    "c2e1fe0d82fe5b9f50ca258e3edb81aee3bec39ef2e7e68a91836cdb7b8ccbca",
+    "//i/rUD//vlDDI////AjhjDDkcLL//ikDDI//viihDD"};
+
+inline constexpr CodeSignature build27184849OnFootCode{89,
+    "6d551c9734b982e4fee64e268f893ae9fba44bafdc83ad501b8bbcc4b52ee06d",
+    "/O"};
+
+inline constexpr CodeSignature build27184849FindLoaderCode{61,
+    "9578977d3c9b028796b2aebfd9aff2244fcf45dcfdaac838a6e5f0c99ad99d6e",
+    "Uh"};
+
+inline constexpr CodeSignature build27184849FindDozerCode{12,
+    "6ffdda6a6e217f547a19a0237cc974175420cbbb05e4b2a25207a48fb62068dd",
+    "I"};
+
+inline constexpr CodeSignature build27184849Play1Code{837,
+    "898a8ea0fe570899c6a28544c8052e98c9de57a28b1bdbcdc75a8d269c2ef3e6",
+    "cdO3/e/hm//OE0L/MkMVLtE"};
+
+inline constexpr CodeSignature build27184849Play2Code{733,
+    "57cbd577bbb2f3c9e43908f76ab5fd9a3b4285721e4f8608687b6c18231bda8c",
+    "/O///V/Fn/Y/CZOfH"};
+
+inline constexpr CodeSignature build27184849TargetsCode{643,
+    "426e1b157cb93e411685d9135a4cce01b8c53b3073c419aa4558b60ecb040d89",
+    "/32Y/DXfX/k+pqDE"};
+
+inline constexpr CodeSignature build27184849ViewCode{6559,
+    "4d8a7cbca08a87840384108b84f67e4360df17b634f29b5d2bdb7dff66ff67c1",
+    "//T//////X/j/CrEO///////O/c/N//eZEV/EKRB/////////////Pf//NE////////lJ////GO/2J/9///////K///N"
+    "///////HL////////7Ec"};
+
+inline constexpr CodeSignature build27184849WalkerLookupCode{86,
+    "c7421a0a6c9181b183d3b238e8ddac7eebc83beec27fb997ad958e437adfd034",
+    {}};
+
+inline constexpr CodeSignature build27184849SyncUiScaleCode{187,
+    "16f74ea876104fc7f0844b88c860d3fc9fd19550e2dc65cc5c4f2077833a8b50",
+    "LDIMVElOXO"};
+
+inline constexpr CodeSignature build27184849PlayUiCode{81828,
+    "12149ff2b89fda6249dcf8466f0a08cd16f3fd20c9e39b4df4b4d8028b9b4213",
+    "S//HJJBXQQJf/ORDQB/PTXI//5Z/Nt/AYTM0f/AYlPI//5JWLdRdvT/hM9aJ/TffYYVNNNN/////Q/eEr//4/////8/u"
+    "q/////////////////////////////////////////////////////////////////gEFE/////////////////0////"
+    "///////////////////////////////////////R///6//yD//4/7TJbE///////8MQbv68RYBMTDBBSUaEVi4p9BMEU"
+    "JEB///vG/op/zZSrZ/f/x/kPuZLGMoETEJIrZl/0DVxEcXYRqXQOPUi00XN//Zl/y/H/Lcde///////////aJ/5Y////"
+    "+dyTOuTJaJPUJX//n////aMPWJw6I//LGDNLDF//o//A/JJV/qMaVd//CRNDG///oYRXY/b/xB//lB//h//hlcUdbfTa"
+    "aROOHJX/I///4M//fkVW////M//8nxjNjV///EoJtJw7i/G/Y/Q/9bIO/REm0/Hvw/jaKePHSHXH/W/OHSHXH1/ThEdM"
+    "rXI/////QtWE4UBHLEmUBHLEJEfLEx///YWNE/C/////////////////////////WdBg/8H/////nQi8XE/g//x/DEJa"
+    "MENw4/H/G/L/L/B8////////aHJ6L///M//RV1MB/B2JUI/wVPZ///6wR6PtZLGPoETEE//jXE+0/GE/HfEPbLIv3hV/"
+    "8SINKVqVxt//gRFbWmJMR/LB/PBNJBlB/IcBeiIB/QWZ//Y/q/TEUJEJMdMG1///PUfLEME9d1/r/SoEEPEJRxZM//K/"
+    "8///D/NG//AV////pSTMjty/E/////xN/5//spaEQEHUjM/gTUMNwu2Vh9e6/V//kP/B/T//GKMBx/Jb/LOEMEJBPHnE"
+    "8iCbIC/D/BPLDEKHJ///fEk/mn+ZJBNBHB/J/ucT/T/Mi0O/bKDNB/UElw/CWm/mPa/ADwBqB//Z/O/Gc//zm/IYJZ/6"
+    "EMEB/dBMQjBDJKGJaUGMRBMDEKLJRBMDEKR/fO/AX/aEKwhNw6//x///r////B//////////fJMBrN//I///////////"
+    "A/Af2i/oKI+4PHQDdMEUJEWQJ/cw/va/cQMN3EEBoXs//OLHhi//H00/uXgm//fBaeoEeySBHLEJTdNa/r8/EdHEPEE/"
+    "////S/G2/jx2JMzmZYNErIZ//S//P/gbW///RZ/SqMBdIBdIBiMB/KB2kEMEB1Bf2E///uDN/GZvqRNS2BaDgN3HFBQH"
+    "BGETW6EqJ/E/JDaxMMEEJdZMHSWD/6IBcdIBdIBdIBdIBdIBiMBNCea/6LLNPBmDhk/C/MGMN2JEETB/Y6OJW/L/E//r"
+    "/IE/n/M////RMBx9//NOEMEJIBMLBp//+/XQ/PYELBPa2qT//cVDaULULULU/6heVTmUJE5l//////HJTIBRwLnE/dTI"
+    "lEMEB///i///3M/STwn/CuWYWXTEMTG////SNbBDBMBORKDNBdhBDSQ//J/HEUJEBMJJMVDhQJRBhJJEgZJZJJJJJZja"
+    "J1wZJZRJiwJJJJJJJJJJRZZveJJjrJIJJJJZJJJJJE//ooKj5sYBmLnEcEMEs50/piXW/pE/2ERB/MCht/7q/0LOBIBJ"
+    "DRMEYEJbZ5ISJSEG/RbLgDBbtmLI/N/mq//ZwbJM/K/HN//9//y/CREZEREZEZ/WIEZEIEZEIEZEIEZEeZGoZG/gEJqa"
+    "TBHHkEE/8LIZE/ZEcEJ//////0ioEZEGDEDEKLJ/tXTGLRDVmJERJ9VLOBIEfFPRpLIJ5LRG2U///3BHcB///K//YWvJ"
+    "ZgOV9ZTE/JT/gM/bl2iTLgBMBmJJYn4/uXfzEZnPEN0DFVmEUJJ/L9GNTdMPJEMOG/pZdWJWWJOQJqLT/VbEZEfEZEfE"
+    "ZEcEZE//JMd/6wfT/jBLEM/////htROL5WfSEZEXIEZEzHBHHZEEpGEWRiB/rN/UZMOfJO////YX/M/GEJbInXJagBKJ"
+    "fJSBiR/VIn/j/IZaQKEUMK/HJMDdMPJEDBOccWJJ/s0jTDLFkQDNBJy//R///asE/TMRJJJJTcJOWkkRg/NJ/BJ///tB"
+    "GM/gwmb/sJ//J//tJRJRjViRR/biXHwm//gJ//lUSTVhkhIJ///iB/o//fJ///EU9a/ZBPaBTlPJEEJJc//CJ/Yd//CJ"
+    "///LQw/CXI5/uz///////2JJZZZJZJJJJJZJZJaJJJJJJJJJJJJJJJJJIJJaJJJJEEkZEPtRPJJIBIBPEmUJ1RBmfEcU"
+    "dBVEPaBPMql/aXPJgOTREbBtYsJBPMRvlue4MP/YEYZTJlYM/me/KEPWPPFBd/3JUP/j"};
+
+inline constexpr CodeSignature build27184849SelectToolCode{1411,
+    "c0e31450d3c3e814fe2a2935d50f313e7876d09107fb66c2f0f524d8e67db476",
     "QqcNBe5/ZE+/ISEJBZ/Sj5cESDIPE6/aEzBbEGOBQnEjDBWIE/IEdB"};
 
 inline constexpr CodeSignature sdlAttachVirtualJoystickWrapper{78,

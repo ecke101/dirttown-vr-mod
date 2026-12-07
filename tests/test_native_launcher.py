@@ -103,20 +103,27 @@ class NativeLauncherTests(unittest.TestCase):
         from pefile import PE
 
         reference = Path(os.environ['DTVR_TEST_FULL_EXE']).read_bytes()
-        self.assertEqual(hashlib.sha256(reference).hexdigest(),
-                         '2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee')
+        # SDL's table and initializer data moved independently of the renderer.
+        builds = {
+            '2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee':
+                (0x1ae4f60, 0x1c2e5d8, 0x1c2eee8),
+            '7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140':
+                (0x1b5d040, 0x1cafa58, 0x1cb0368),
+        }
+        digest = hashlib.sha256(reference).hexdigest()
+        self.assertIn(digest, builds, 'Expected a supported reference full game')
+        table, attach, is_gamepad = builds[digest]
         pe = PE(data=reference, fast_load=True)
         self.addCleanup(pe.close)
         game = self.root / 'Game'
         game.mkdir()
-        table = 0x1ae4f60
         # The first pairs are equal-fingerprint wrappers. The last pair are
         # implementation pointers used by the built-in SDL table initializer.
         cases = [
             (table + 151 * 8, table + 608 * 8, 'Unexpected SDL_DetachVirtualJoystick target'),
             (table + 608 * 8, table + 665 * 8, 'Unexpected SDL_IsGamepad target'),
             (table + 28 * 8, table + 401 * 8, 'Unexpected SDL_AttachVirtualJoystick target'),
-            (0x1c2e5d8, 0x1c2eee8, 'Changed SDL_AttachVirtualJoystick'),
+            (attach, is_gamepad, 'Changed SDL_AttachVirtualJoystick'),
         ]
         for first, second, error in cases:
             with self.subTest(error=error):

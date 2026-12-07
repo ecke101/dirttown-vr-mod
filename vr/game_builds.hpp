@@ -42,13 +42,20 @@ struct GameLayout {
     uint32_t playerEntity, machines, loaderCollection, secondLoaderCollection, dozerCollection;
 };
 
+struct TaskCardLayout {
+    uint32_t worldFromStack, selectionFromStack, jobs;
+    // World-relative arguments to the game's task widget, in calling order.
+    uint32_t widgetState, active, arg3, arg5, arg6;
+};
+
 struct GameBuild {
     GameEdition edition;
     GameHooks hooks;
     std::array<uint32_t, 2> playCallers;
     uint32_t onFoot, findLoader, findDozer, sdlApiTable, selectTool;
     uint32_t guiContext, setUiScale, nativeUiScale;
-    uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, taskWidget;
+    uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, pauseVisibilityOffset, taskWidget;
+    TaskCardLayout taskCard;
     GameLayout layout;
 };
 
