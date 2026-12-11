@@ -27,7 +27,9 @@ int main(const std::vector<std::string>& args) {
                     << "Dirt Town VR " << DTVR_VERSION
                     << "\nUsage: dirttown-vr [gui|launch|hook-test|runtime|probe|gpu-test|core-test|eye-test|prepare|self-test]\n"
                        "  --game FOLDER --proton FILE --runtime MANIFEST --resolution-scale 0.25-1.5\n"
-                       "  --graphics auto|d3d12|d3d11 --no-controllers --no-taa --diagnostic\n";
+                       "  --graphics auto|d3d12|d3d11 --no-controllers --no-taa --diagnostic\n"
+                       "  --alternate-eyes|--both-eyes --dynamic-resolution|--fixed-resolution\n"
+                       "  --foveation off|fixed|tracked\n";
                 return 0;
             }
             if (a == "--game")
@@ -45,6 +47,12 @@ int main(const std::vector<std::string>& args) {
                 overrides["scale"] = scale;
             } else if (a == "--graphics")
                 overrides["graphics"] = next();
+            else if (a == "--foveation")
+                overrides["foveation"] = next();
+            else if (a == "--alternate-eyes" || a == "--both-eyes")
+                overrides["alternate_eyes"] = a == "--alternate-eyes";
+            else if (a == "--dynamic-resolution" || a == "--fixed-resolution")
+                overrides["dynamic_resolution"] = a == "--dynamic-resolution";
             else if (a == "--no-controllers")
                 overrides["controllers"] = false;
             else if (a == "--no-taa")

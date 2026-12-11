@@ -20,6 +20,27 @@ and requires working graphics interoperability. Both the game and VR runtime
 must use the same GPU. Other runtimes
 and headsets require testing; OpenXR support alone is not a compatibility claim.
 
+Rendering options
+-----------------
+
+* **Alternate-eye rendering** draws one eye per game frame and reuses the other
+  eye's latest image with its original pose. Both views use the asymmetric
+  field of view reported by the headset. By default, both eyes update on every
+  game frame.
+* **Dynamic resolution** lowers the game render resolution after sustained
+  missed refresh intervals and raises it when there is headroom. It varies
+  between 65% and 100% of the selected render resolution. The OpenXR swapchain
+  dimensions stay fixed.
+* **Foveated rendering** reduces shading detail toward the edges of each
+  eye image in eligible depth-tested scene passes. **Fixed** centers the
+  full-detail region on each eye's optical axis. **Eye-tracked** follows gaze
+  when the headset and runtime support OpenXR eye gaze and falls back to fixed
+  when gaze is unavailable. Both modes require D3D12 variable-rate shading
+  tier 2 on the game's graphics device.
+
+These settings are under **Advanced setup** and take effect on launch.
+Dynamic resolution and foveated rendering are off by default.
+
 Controls
 --------
 
@@ -74,6 +95,11 @@ threshold, hand swapping, axis inversion or per-profile OpenXR component
 bindings there. Restart the game after editing. Controller input is released
 when tracking input becomes inactive, VR loses focus, or updates go stale.
 
+The ``[headset_ui]`` section adjusts the main menu, dialogs and task card.
+``panel_distance`` sets the distance in metres (0.75–4.0, default 1.65).
+``panel_scale`` multiplies the panel size (0.5–2.0, default 1.0). Changes
+take effect on the next launch.
+
 Command line
 ------------
 
@@ -82,6 +108,7 @@ From the extracted folder::
     dirttown-vr runtime
     dirttown-vr launch
     dirttown-vr --resolution-scale 0.5 --no-controllers launch
+    dirttown-vr --alternate-eyes --dynamic-resolution --foveation fixed launch
     dirttown-vr --runtime /path/to/runtime.json launch
     dirttown-vr hook-test --game "/path/to/Dirt Town"
     dirttown-vr probe
@@ -92,6 +119,8 @@ selects the game directory; ``--proton`` selects a Linux Proton executable.
 ``--graphics d3d12`` or ``d3d11`` selects a graphics path. **Open logs** opens
 the log folder. **Test headset** displays a tracked cube. **Licences** opens
 the bundled dependency notices.
+``--both-eyes``, ``--fixed-resolution`` and ``--foveation off`` override saved
+rendering options for the current launch.
 
 ``hook-test`` verifies the detected addresses and installs the hooks with the
 game's main thread suspended. It exits before game logic or an OpenXR session
@@ -129,7 +158,8 @@ CI builds, tests and uploads packages for both platforms. Hardware VR checks
 must run on the target system.
 
 ``tools/generate_game_signatures.py`` regenerates the checked-in fingerprints
-from the three reference executables named in its help. It uses Capstone 5.0.7
+from the four reference executables named in its help. It uses Capstone 5.0.7
 and pefile 2024.8.26. Building or running the launcher uses the checked-in data.
-Set ``DTVR_TEST_FULL_EXE`` to the build 27140130 or 27184849 executable and install pefile
-to include the SDL slot-swap regression cases in the Python test suite.
+Set ``DTVR_TEST_FULL_EXE`` to a build 27140130, 27184849 or 27290801 executable
+and install pefile to include the SDL slot-swap regression cases in the Python
+test suite.

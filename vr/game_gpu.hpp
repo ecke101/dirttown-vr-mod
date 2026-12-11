@@ -26,6 +26,7 @@ class EyeTransfer {
     uint32_t rtvStride = 0, srvStride = 0;
     std::array<uint32_t, 2> descriptorStart{};
     uint32_t panelDescriptorStart = 0;
+    uint32_t width = 0, height = 0;
     TemporalFilter temporal;
     HeadsetHud hud;
 
@@ -148,6 +149,8 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         }
         temporal.setup(device.Get(), xr.renderWidth, xr.renderHeight, temporalShader,
                        sizeof(temporalShader) - 1);
+        width = xr.renderWidth;
+        height = xr.renderHeight;
         hud.setup(device.Get(), xr.format, root.Get());
         auto hudDescriptor = srvHeap->GetCPUDescriptorHandleForHeapStart();
         hudDescriptor.ptr += 2 * srvStride;
@@ -164,6 +167,14 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     }
     void resetHistory() {
         temporal.reset();
+    }
+    void setRenderExtent(uint32_t w, uint32_t h) {
+        if (width == w && height == h)
+            return;
+        width = w;
+        height = h;
+        copies = {};
+        temporal.resize(w, h);
     }
     void setView(unsigned eye, const TemporalView& view) {
         temporal.setView(eye, view);
@@ -259,12 +270,14 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     }
     void submit(XrBridge& xr, bool stereo = true, const PanelLayout* panel = nullptr,
                 std::optional<UiPoint> cursor = {}, bool pressed = false,
-                std::optional<ToolBeltView> tools = {}) {
+                std::optional<ToolBeltView> tools = {}, unsigned updatedEyes = bothEyes) {
         check_hr(allocator->Reset(), "Reset eye allocator");
         check_hr(commands->Reset(allocator.Get(), pipeline.Get()), "Reset eye commands");
         if (stereo)
             hud.uploadIfChanged(commands.Get(), tools);
         for (unsigned i = 0; stereo && i < 2; ++i) {
+            if (!(updatedEyes & (1u << i)))
+                continue;
             auto* resolved = temporal.resolve(i, commands.Get(), copies[i].Get());
             auto destination = srvHeap->GetCPUDescriptorHandleForHeapStart();
             destination.ptr += i * srvStride;

@@ -52,6 +52,19 @@ class NativeLauncherTests(unittest.TestCase):
         config.write_text(json.dumps(settings),encoding='utf-8')
         self.assertTrue(self.call('prepare')['settings']['antialiasing'])
 
+    def test_rendering_modes_default_off_and_accept_cli_overrides(self):
+        settings = self.call('prepare')['settings']
+        self.assertFalse(settings['alternate_eyes'])
+        self.assertFalse(settings['dynamic_resolution'])
+        self.assertEqual(settings['foveation'], 'off')
+        settings = self.call('prepare', '--alternate-eyes', '--dynamic-resolution',
+                             '--foveation', 'tracked')['settings']
+        self.assertTrue(settings['alternate_eyes'])
+        self.assertTrue(settings['dynamic_resolution'])
+        self.assertEqual(settings['foveation'], 'tracked')
+        invalid = self.call('prepare', '--foveation', 'invalid', success=False)
+        self.assertIn('Foveation must be off, fixed or tracked', invalid['error'])
+
     @unittest.skipIf(sys.platform=='win32','XDG directories are Linux-only')
     def test_invalid_xdg_directories_use_home_defaults(self):
         home=self.root/'home';home.mkdir()
@@ -109,6 +122,8 @@ class NativeLauncherTests(unittest.TestCase):
                 (0x1ae4f60, 0x1c2e5d8, 0x1c2eee8),
             '7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140':
                 (0x1b5d040, 0x1cafa58, 0x1cb0368),
+            '669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1':
+                (0x1bafd80, 0x1ce09f8, 0x1ce1308),
         }
         digest = hashlib.sha256(reference).hexdigest()
         self.assertIn(digest, builds, 'Expected a supported reference full game')

@@ -8,6 +8,7 @@ class GtkApp {
     GtkWidget *window = nullptr, *game = nullptr, *proton = nullptr, *runtime = nullptr,
               *scale = nullptr, *graphics = nullptr;
     GtkWidget *controllers = nullptr, *taa = nullptr, *status = nullptr, *resolution = nullptr;
+    GtkWidget *alternateEyes = nullptr, *dynamicResolution = nullptr, *foveation = nullptr;
     GtkWidget *statusBox = nullptr, *errorActions = nullptr, *launch = nullptr;
     GtkWidget *advanced = nullptr, *diagnostics = nullptr;
     bool failed = false;
@@ -38,6 +39,10 @@ class GtkApp {
         c.graphics = id ? id : "auto";
         c.controllers = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(controllers));
         c.antialiasing = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(taa));
+        c.alternateEyes = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(alternateEyes));
+        c.dynamicResolution = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(dynamicResolution));
+        const char* foveationId = gtk_combo_box_get_active_id(GTK_COMBO_BOX(foveation));
+        c.foveation = foveationId ? foveationId : "off";
         return c;
     }
     void refresh() {
@@ -332,6 +337,25 @@ class GtkApp {
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(graphics), "d3d11", "D3D11");
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(graphics), config.graphics.c_str());
         gtk_box_pack_start(GTK_BOX(row), graphics, FALSE, FALSE, 0);
+        row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_box_pack_start(GTK_BOX(advancedBox), row, FALSE, FALSE, 4);
+        gtk_box_pack_start(GTK_BOX(row), label("Foveated rendering"), FALSE, FALSE, 0);
+        foveation = gtk_combo_box_text_new();
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(foveation), "off", "Off");
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(foveation), "fixed", "Fixed");
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(foveation), "tracked", "Eye-tracked");
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(foveation), config.foveation.c_str());
+        gtk_box_pack_start(GTK_BOX(row), foveation, FALSE, FALSE, 0);
+        row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
+        gtk_box_pack_start(GTK_BOX(advancedBox), row, FALSE, FALSE, 4);
+        alternateEyes = gtk_check_button_new_with_label("Alternate-eye rendering");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(alternateEyes), config.alternateEyes);
+        gtk_widget_set_tooltip_text(alternateEyes, "Render one eye per game frame.");
+        gtk_box_pack_start(GTK_BOX(row), alternateEyes, FALSE, FALSE, 0);
+        dynamicResolution = gtk_check_button_new_with_label("Dynamic resolution");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dynamicResolution), config.dynamicResolution);
+        gtk_widget_set_tooltip_text(dynamicResolution, "Use the selected render resolution as the maximum.");
+        gtk_box_pack_start(GTK_BOX(row), dynamicResolution, FALSE, FALSE, 0);
         diagnostics = gtk_expander_new("Troubleshooting & controls");
         gtk_box_pack_start(GTK_BOX(box), diagnostics, FALSE, FALSE, 0);
         auto diagnosticsBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);

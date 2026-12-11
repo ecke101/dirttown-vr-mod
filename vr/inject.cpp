@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <mutex>
 #include <string>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "game_math.hpp"
 #include "game_builds.hpp"
 #include "eye_distance.hpp"
+#include "foveation.hpp"
 #include "game_gpu.hpp"
 #include "game_ui.hpp"
 #include "xr_input.hpp"
@@ -52,10 +54,12 @@ using Projection = void* (*)(void*, const void*, float, float);
 using Submit = bool (*)(void*);
 using AcquireWindow = bool (*)(void*, void*, void**, uint32_t*, uint32_t*);
 using DrawUi = void (*)(void*, void*, void*, void*);
+using BeginRenderPass = void* (*)(void*, const dtvr::SdlColorTarget*, uint32_t, const void*);
 using EndRenderPass = void (*)(void*);
 using UiNewFrame = void (*)();
 using Keyboard = const bool* (*)(int*);
 using Analog = float (*)(void*, uint8_t, uint8_t, uint8_t, void*);
+using GroupedAnalog = float (*)(void*, uint8_t, uint8_t, uint8_t, void*, int);
 Render renderOriginal;
 Uniform vertexOriginal, fragmentOriginal;
 Resize resizeOriginal;
@@ -63,16 +67,29 @@ Projection projectionOriginal;
 Submit submitOriginal;
 AcquireWindow acquireWindowOriginal;
 DrawUi drawUiOriginal;
+BeginRenderPass beginRenderPassOriginal;
 EndRenderPass endRenderPassOriginal;
 UiNewFrame uiNewFrameOriginal;
 UiNewFrame finalizeUiOriginal;
 Keyboard keyboardOriginal;
 Analog analogOriginal;
+GroupedAnalog groupedAnalogOriginal;
 std::unique_ptr<dtvr::XrBridge> xr;
 std::unique_ptr<dtvr::EyeTransfer> transfer;
 std::unique_ptr<dtvr::XrInput> controllers;
+std::unique_ptr<dtvr::Foveation> foveation;
+std::atomic<dtvr::Foveation*> foveationUploads{nullptr};
+enum class FoveationMode { off, fixed, tracked };
+FoveationMode foveationMode = FoveationMode::off;
+bool foveationChecked = false, foveationAvailable = false;
+thread_local void* foveationCommand = nullptr;
+thread_local void* foveatedPass = nullptr;
+thread_local ID3D12Resource* rateImage = nullptr;
+thread_local dtvr::ComPtr<ID3D12GraphicsCommandList5> rateCommands;
+thread_local uint32_t foveationWidth = 0, foveationHeight = 0;
 dtvr::SdlVirtualPad virtualPad;
 dtvr::GameUi gameUi;
+dtvr::PanelSettings panelSettings;
 thread_local dtvr::ToolBeltControl toolBelt;
 thread_local std::optional<dtvr::ToolBeltView> tools;
 struct WindowFrame {
@@ -116,6 +133,11 @@ void* anchorWorld = nullptr;
 uint64_t anchorEntity = 0;
 dtvr::VrHotkeys hotkeys;
 bool antialiasing = false;
+bool alternateEyes = false, autoResolution = false;
+dtvr::EyeSchedule eyeSchedule;
+dtvr::DynamicResolution dynamicResolution;
+thread_local unsigned updatedEyes = 0;
+std::chrono::steady_clock::time_point lastStereo;
 template <class T> T& at(void* p, size_t offset) {
     return *reinterpret_cast<T*>(static_cast<char*>(p) + offset);
 }
@@ -142,8 +164,7 @@ const bool* keyboardHook(int* count) {
             combined[i] = true;
     return combined.data();
 }
-float analogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, void* source) {
-    const float native = analogOriginal(input, channel, device, context, source);
+float routeHydraulics(float native, uint8_t channel, uint8_t device, uint8_t context) {
     if (device != 1 || channel < 4 || channel > 7)
         return native;
     const auto state = virtualPad.snapshot();
@@ -161,6 +182,15 @@ float analogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, 
         }
     }
     return result;
+}
+float analogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, void* source) {
+    return routeHydraulics(analogOriginal(input, channel, device, context, source), channel, device,
+                           context);
+}
+float groupedAnalogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, void* source,
+                        int group) {
+    return routeHydraulics(groupedAnalogOriginal(input, channel, device, context, source, group),
+                           channel, device, context);
 }
 struct ControlContext {
     bool onFoot = false, seated = false, dozer = false, loader = false, gradeHold = false,
@@ -206,7 +236,7 @@ ControlContext controlContext(void* world) {
 }
 dtvr::ToolBeltView selectBeltTool(void* world, int step) {
     const bool full = gameBuild.edition == dtvr::GameEdition::full;
-    const auto& equipped = at<int32_t>(world, full ? 0xa68 : 0x948);
+    const auto& equipped = at<int32_t>(world, gameBuild.layout.equippedTool);
     const dtvr::ToolBeltView current{full, equipped};
     if (step) {
         // Walk visible slots in order and let the game apply its normal equip rules.
@@ -311,8 +341,8 @@ void* projectionHook(void* out, const void* camera, float aspect, float farZ) {
 }
 void resizeHook(void* renderer, uint32_t width, uint32_t height, float scale) {
     if (renderer == vrRenderer && xr && xr->session && enabled) {
-        width = xr->renderWidth;
-        height = xr->renderHeight;
+        width = dynamicResolution.extent(xr->renderWidth);
+        height = dynamicResolution.extent(xr->renderHeight);
         scale = 1;
     }
     resizeOriginal(renderer, width, height, scale);
@@ -329,7 +359,8 @@ bool beginGameFrame(void* cmd) {
     tools.reset();
     if (!xr) {
         xr = std::make_unique<XrBridge>();
-        xr->prepare((binaryDirectory + L"openxr_loader.dll").c_str());
+        xr->prepare((binaryDirectory + L"openxr_loader.dll").c_str(),
+                    foveationMode == FoveationMode::tracked);
     }
     if (!xr->session) {
         void* backend = at<void*>(cmd, 0x110);
@@ -347,11 +378,31 @@ bool beginGameFrame(void* cmd) {
         }
         transfer = std::make_unique<EyeTransfer>();
         transfer->setup(queue, *xr);
-        if (controllersRequested)
+        if (foveationMode != FoveationMode::off && !foveationChecked) {
+            foveationChecked = true;
+            try {
+                auto candidate = std::make_unique<Foveation>();
+                if (candidate->setup(device.Get(), queue, xr->renderWidth, xr->renderHeight)) {
+                    foveation = std::move(candidate);
+                    foveationUploads.store(foveation.get());
+                } else {
+                    log("Foveation unavailable: the game device does not support D3D12 VRS tier 2");
+                }
+            } catch (const std::exception& e) {
+                log("Foveation setup: %s", e.what());
+            }
+        }
+        foveationAvailable = foveation && foveation->uses(queue);
+        const bool trackGaze = foveationAvailable && foveationMode == FoveationMode::tracked &&
+                               xr->eyeGazeSupported;
+        if (foveationAvailable)
+            log("Foveation: %s", trackGaze ? "tracked (fixed when gaze is unavailable)" : "fixed");
+        if (controllersRequested || trackGaze)
             try {
                 controllers = std::make_unique<XrInput>();
-                controllers->setup(*xr, controlsFile.c_str());
-                virtualPad.setup(base + gameBuild.sdlApiTable);
+                controllers->setup(*xr, controlsFile.c_str(), controllersRequested, trackGaze);
+                if (controllersRequested)
+                    virtualPad.setup(base + gameBuild.sdlApiTable);
             } catch (const std::exception& e) {
                 controllers.reset();
                 virtualPad.neutral();
@@ -365,11 +416,13 @@ bool beginGameFrame(void* cmd) {
     if (keys.recenter) {
         xr->trackingOrigin.reset();
         mainMenuPose.reset();
+        eyeSchedule.invalidate();
     }
     if (keys.toggleVr) {
         enabled = !enabled;
         xr->trackingOrigin.reset();
         transfer->resetHistory();
+        eyeSchedule.invalidate();
         mainMenuPose.reset();
         if (!enabled)
             taskOpen = false;
@@ -377,12 +430,14 @@ bool beginGameFrame(void* cmd) {
     }
     if (keys.toggleAA) {
         antialiasing = !antialiasing;
+        eyeSchedule.invalidate();
         log("Temporal antialiasing enabled: %d", antialiasing);
     }
     if (keys.showEyeDistance) {
         transfer->showEyeDistance(hotkeys.eyeDistance());
         if (keys.eyeDistanceChanged) {
             transfer->resetHistory();
+            eyeSchedule.invalidate();
             log("Eye distance: %.2fx OpenXR eye spacing", hotkeys.eyeDistance());
         }
     }
@@ -391,6 +446,11 @@ bool beginGameFrame(void* cmd) {
     if (xr->quit)
         throw std::runtime_error("Headset session ended; reconnecting");
     frameDraw = enabled && draw;
+    if (!frameDraw) {
+        eyeSchedule.invalidate();
+        dynamicResolution.resetTiming();
+        lastStereo = {};
+    }
     if (frameDraw && controllers) {
         try {
             frameInput = controllers->sample();
@@ -431,6 +491,10 @@ void resetVrFrame(const char* operation, const std::exception& error) {
     pendingCommand.store(nullptr);
     pendingUiDraw = {};
     frameDraw = stereoSubmitted = false;
+    eyeSchedule.invalidate();
+    dynamicResolution.resetTiming();
+    lastStereo = {};
+    updatedEyes = 0;
     vrRenderer = nullptr;
     log("%s: %s", operation, error.what());
     if (xr && xr->frameBegun) {
@@ -622,8 +686,8 @@ SiteJobs drawFullGameTasks(char* stack) {
                                 void*, const dtvr::JobSelection*);
     const auto draw = reinterpret_cast<DrawTasks>(base + gameBuild.taskWidget);
     draw(world + layout.widgetState, at<uint8_t>(world, layout.active) != 0, world + layout.arg3,
-         world + 0x23d0, world + layout.arg5, at<float>(world, layout.arg6), &jobs, world + 0x2328,
-         &selection);
+         world + layout.arg4, world + layout.arg5, at<float>(world, layout.arg6), &jobs,
+         world + layout.arg8, &selection);
     return SiteJobs::available;
 }
 
@@ -648,8 +712,40 @@ void finalizeUiHook() {
     finalizeUiOriginal();
 }
 
+ID3D12Resource* nativeTexture(void* container);
+
+void* beginRenderPassHook(void* command, const dtvr::SdlColorTarget* color, uint32_t count,
+                          const void* depth) {
+    void* pass = beginRenderPassOriginal(command, color, count, depth);
+    if (pass && command == foveationCommand && rateImage && color && count && depth) {
+        auto* resource = nativeTexture(color[0].texture);
+        if (resource && color[0].mip == 0) {
+            const auto desc = resource->GetDesc();
+            if (desc.Width == foveationWidth && desc.Height == foveationHeight &&
+                desc.SampleDesc.Count == 1) {
+                const D3D12_SHADING_RATE_COMBINER combiners[]{
+                    D3D12_SHADING_RATE_COMBINER_PASSTHROUGH, D3D12_SHADING_RATE_COMBINER_OVERRIDE};
+                rateCommands->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
+                rateCommands->RSSetShadingRateImage(rateImage);
+                foveatedPass = pass;
+            }
+        }
+    }
+    return pass;
+}
+
+void clearFoveatedPass() {
+    if (!foveatedPass)
+        return;
+    rateCommands->RSSetShadingRateImage(nullptr);
+    rateCommands->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
+    foveatedPass = nullptr;
+}
+
 void endRenderPassHook(void* pass) {
     endRenderPassOriginal(pass);
+    if (pass && pass == foveatedPass)
+        clearFoveatedPass();
     if (!pass || pass != pendingUiDraw.pass)
         return;
     const auto draw = pendingUiDraw;
@@ -690,8 +786,14 @@ std::optional<dtvr::UiPoint> updateMenuPointer(const dtvr::PanelLayout& layout, 
 bool submitHook(void* cmd) {
     const bool present = cmd == windowFrame.command;
     const bool scene = pendingCommand.load() == cmd;
+    const auto submitGame = [&] {
+        const bool result = submitOriginal(cmd);
+        if (auto* uploads = foveationUploads.load(); uploads && cmd)
+            uploads->afterSubmit(cmd, result);
+        return result;
+    };
     if (!present && !scene)
-        return submitOriginal(cmd);
+        return submitGame();
 
     const bool stereo = stereoSubmitted || scene;
     const auto task = stereo ? windowFrame.taskCrop : std::nullopt;
@@ -708,10 +810,11 @@ bool submitHook(void* cmd) {
                 const auto desc = source->GetDesc();
                 if (desc.Width && desc.Width <= 16384 && desc.Height && desc.Height <= 16384) {
                     if (desktop && !mainMenuPose)
-                        mainMenuPose = dtvr::menuPanelPose(xr->head.pose);
-                    const XrPosef headLocked{{0, 0, 0, 1}, {0, 0, -dtvr::panelDistance}};
+                        mainMenuPose = dtvr::menuPanelPose(xr->head.pose, panelSettings.distance);
+                    const XrPosef headLocked{{0, 0, 0, 1}, {0, 0, -panelSettings.distance}};
                     panel = dtvr::panelLayout(desktop ? *mainMenuPose : headLocked, xr->panel,
-                                              (unsigned)desc.Width, desc.Height, desktop, task);
+                                              (unsigned)desc.Width, desc.Height, desktop, task,
+                                              panelSettings.scale);
                     transfer->captureUi(commands, source);
                 }
             } catch (const std::exception& error) {
@@ -721,7 +824,7 @@ bool submitHook(void* cmd) {
         }
     }
 
-    const bool result = submitOriginal(cmd);
+    const bool result = submitGame();
     if (scene) {
         pendingCommand.store(nullptr);
         stereoSubmitted = result;
@@ -732,7 +835,8 @@ bool submitHook(void* cmd) {
         if (xr && xr->frameBegun) {
             if (!result || (panel && !panel->desktop && !stereoSubmitted))
                 panel.reset();
-            const bool showStereo = frameDraw && stereoSubmitted && (!panel || !panel->desktop);
+            const bool showStereo =
+                frameDraw && stereoSubmitted && updatedEyes && (!panel || !panel->desktop);
             const bool interactive = panel && (panel->desktop || windowFrame.captureInput);
             if (showStereo && taskOpen && !tools && !windowFrame.captureInput && !task &&
                 siteJobs == SiteJobs::empty) {
@@ -777,8 +881,29 @@ bool submitHook(void* cmd) {
             }
             if (showStereo || panel)
                 transfer->submit(*xr, showStereo, panel ? &*panel : nullptr, pointer,
-                                 gameUi.pointerDown(), tools);
-            xr->endFrame(showStereo, panel ? &quad : nullptr);
+                                 gameUi.pointerDown(), tools, updatedEyes);
+            xr->endFrame(showStereo, panel ? &quad : nullptr, updatedEyes);
+            if (showStereo) {
+                eyeSchedule.submitted(updatedEyes);
+                if (autoResolution) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (lastStereo != std::chrono::steady_clock::time_point{}) {
+                        const auto interval =
+                            std::chrono::duration<double, std::milli>(now - lastStereo).count();
+                        const int previous = dynamicResolution.percent();
+                        dynamicResolution.observe(interval, xr->frame.predictedDisplayPeriod / 1e6,
+                                                  xr->waitMilliseconds);
+                        if (dynamicResolution.percent() != previous)
+                            log("Dynamic resolution: %d%% of configured render resolution",
+                                dynamicResolution.percent());
+                    }
+                    lastStereo = now;
+                }
+            } else {
+                eyeSchedule.invalidate();
+                dynamicResolution.resetTiming();
+                lastStereo = {};
+            }
             if (showStereo || panel) {
                 static ULONGLONG started = 0, lastSubmit = 0;
                 static unsigned count = 0;
@@ -814,6 +939,7 @@ bool submitHook(void* cmd) {
         siteJobs = SiteJobs::unknown;
     }
     frameDraw = stereoSubmitted = false;
+    updatedEyes = 0;
     return result;
 }
 
@@ -849,19 +975,28 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     updateControllers(true, world);
     if (origin.generation != previousGeneration) {
         transfer->resetHistory();
+        eyeSchedule.invalidate();
         log("Recentered headset at game camera: tracking origin=(%.3f %.3f %.3f)",
             origin.pose.position.x, origin.pose.position.y, origin.pose.position.z);
     }
-    if (vrRenderer != renderer || at<uint32_t>(renderer, layout.renderWidth) != xr->renderWidth ||
-        at<uint32_t>(renderer, layout.renderWidth + 4) != xr->renderHeight) {
+    const auto renderWidth = dynamicResolution.extent(xr->renderWidth);
+    const auto renderHeight = dynamicResolution.extent(xr->renderHeight);
+    if (vrRenderer != renderer || at<uint32_t>(renderer, layout.renderWidth) != renderWidth ||
+        at<uint32_t>(renderer, layout.renderWidth + 4) != renderHeight) {
         vrRenderer = renderer;
-        resizeOriginal(renderer, xr->renderWidth, xr->renderHeight, 1);
+        resizeOriginal(renderer, renderWidth, renderHeight, 1);
+        transfer->setRenderExtent(renderWidth, renderHeight);
+        eyeSchedule.invalidate();
     }
-    xr->acquire();
+    updatedEyes = eyeSchedule.select(alternateEyes);
+    xr->acquire(updatedEyes);
     const auto& anchor = origin.pose;
     const auto& source = *static_cast<const GameCamera*>(camera);
     const auto gameRotation = gameOrientation(source.yaw, source.pitch);
+    const auto gaze = foveationAvailable && controllers ? controllers->locateGaze() : std::nullopt;
     for (unsigned i = 0; i < 2; ++i) {
+        if (!(updatedEyes & (1u << i)))
+            continue;
         alignas(32) GameCamera eyeCamera = source;
         const auto scaled = scaledEyePose(xr->views[i].pose, xr->head.pose, hotkeys.eyeDistance());
         const auto eye = relativeEyePose(gameRotation, anchor, scaled);
@@ -873,28 +1008,45 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         eyeCamera.yaw = std::atan2(forward.x, -forward.z);
         eyeCamera.pitch = std::asin(std::clamp(forward.y, -1.f, 1.f));
         eyeCamera.fov =
-            cullingFov(orientation, xr->views[i].fov, (float)xr->renderWidth / xr->renderHeight);
+            cullingFov(orientation, xr->views[i].fov, (float)renderWidth / renderHeight);
         matrices = cameraMatrices(orientation, xr->views[i].fov, source.nearZ, source.farZ);
         TemporalView temporalView;
         temporalView.unjitteredVP = matrices.viewProjection;
         for (unsigned c = 0; c < 3; ++c)
             temporalView.origin[c] = eyeCamera.position[c];
-        temporalView.frame = xr->frameCount;
+        temporalView.frame = eyeSchedule.sample(i);
         if (antialiasing) {
-            const unsigned sample = (unsigned)(xr->frameCount % 8) + 1;
+            const unsigned sample = (unsigned)(temporalView.frame % 8) + 1;
             temporalView.jitterX = halton(sample, 2) - .5f;
             temporalView.jitterY = halton(sample, 3) - .5f;
-            jitterCamera(matrices, temporalView.jitterX, temporalView.jitterY, xr->renderWidth,
-                         xr->renderHeight);
+            jitterCamera(matrices, temporalView.jitterX, temporalView.jitterY, renderWidth,
+                         renderHeight);
         }
         temporalView.inverseJitteredVP = matrices.inverseViewProjection;
         transfer->setView(i, temporalView);
         eyeActive = true;
         activeEyeCamera = &eyeCamera;
         primaryViews = auxiliaryViews = 0;
+        auto* list = at<ID3D12GraphicsCommandList*>(cmd, 0x120);
+        if (foveationAvailable && list &&
+            SUCCEEDED(list->QueryInterface(IID_PPV_ARGS(&rateCommands)))) {
+            try {
+                rateImage = foveation->prepare(i, cmd, list, renderWidth, renderHeight,
+                                               foveationCenter(xr->views[i], gaze));
+                foveationCommand = cmd;
+                foveationWidth = renderWidth;
+                foveationHeight = renderHeight;
+            } catch (const std::exception& e) {
+                log("Foveation frame: %s", e.what());
+            }
+        }
         // The desktop renderer normally records postprocessing on a second list.
         // Keep each eye's geometry and postprocessing together before capturing it.
         renderOriginal(renderer, cmd, world, &eyeCamera, time, cmd);
+        clearFoveatedPass();
+        rateImage = nullptr;
+        foveationCommand = nullptr;
+        rateCommands.Reset();
         eyeActive = false;
         activeEyeCamera = nullptr;
         if (xr->frameCount < 4 || xr->frameCount % 300 == 1) {
@@ -904,7 +1056,6 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         }
         void* container = at<void*>(renderer, layout.colorTarget);
         auto* resource = nativeTexture(container);
-        auto* list = at<ID3D12GraphicsCommandList*>(cmd, 0x120);
         if (!resource || !list)
             throw std::runtime_error("Missing native color target or command list");
         const auto usage = at<uint32_t>(container, 8);
@@ -935,6 +1086,10 @@ void renderHook(void* renderer, void* cmd, void* world, const void* camera, floa
         try {
             renderStereo(renderer, cmd, world, camera, time, extra);
         } catch (const std::exception& e) {
+            clearFoveatedPass();
+            rateImage = nullptr;
+            foveationCommand = nullptr;
+            rateCommands.Reset();
             eyeActive = false;
             activeEyeCamera = nullptr;
             resetVrFrame("VR rendering error", e);
@@ -953,6 +1108,22 @@ bool install(uintptr_t rva, void* hook, void** original) {
     auto status = MH_CreateHook(reinterpret_cast<void*>(base + rva), hook, original);
     log("Hook RVA %llx: %s", (unsigned long long)rva, MH_StatusToString(status));
     return status == MH_OK;
+}
+
+float readPanelSetting(const wchar_t* key, float fallback, float low, float high) {
+    wchar_t text[64]{};
+    const auto length =
+        GetPrivateProfileStringW(L"headset_ui", key, L"", text, std::size(text), controlsFile.c_str());
+    if (!length)
+        return fallback;
+    wchar_t* end = nullptr;
+    const float value = std::wcstof(text, &end);
+    if (length == std::size(text) - 1 || end == text || *end || !std::isfinite(value) ||
+        value < low || value > high) {
+        log("Ignoring invalid [headset_ui] %ls in controls.ini", key);
+        return fallback;
+    }
+    return value;
 }
 }
 extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
@@ -974,6 +1145,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
         return 1;
     controlsFile = controlsLength ? controls : (binaryDirectory + L"controls.ini");
     logFile = _wfopen((outputDirectory + L"inject.log").c_str(), L"w");
+    panelSettings.distance = readPanelSetting(L"panel_distance", panelSettings.distance, .75f, 4.f);
+    panelSettings.scale = readPanelSetting(L"panel_scale", panelSettings.scale, .5f, 2.f);
     base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     log("Dirt Town experimental renderer hook; base=%p", reinterpret_cast<void*>(base));
     char scaleText[64];
@@ -1020,6 +1193,17 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     char setting[16]{};
     GetEnvironmentVariableA("DIRTTOWN_VR_TAA", setting, sizeof(setting));
     antialiasing = std::strcmp(setting, "1") == 0;
+    alternateEyes = GetEnvironmentVariableA("DIRTTOWN_VR_ALTERNATE_EYES", setting, sizeof(setting)) &&
+                    std::strcmp(setting, "1") == 0;
+    autoResolution =
+        GetEnvironmentVariableA("DIRTTOWN_VR_DYNAMIC_RESOLUTION", setting, sizeof(setting)) &&
+        std::strcmp(setting, "1") == 0;
+    if (GetEnvironmentVariableA("DIRTTOWN_VR_FOVEATION", setting, sizeof(setting))) {
+        if (std::strcmp(setting, "fixed") == 0)
+            foveationMode = FoveationMode::fixed;
+        else if (std::strcmp(setting, "tracked") == 0)
+            foveationMode = FoveationMode::tracked;
+    }
     debugInput = GetEnvironmentVariableA("DIRTTOWN_VR_DEBUG_INPUT", setting, sizeof(setting)) > 0 &&
                  std::strcmp(setting, "1") == 0;
     gameUi.setup(base + gameBuild.sdlApiTable);
@@ -1045,15 +1229,26 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     ok = install(hooks.keyboard, reinterpret_cast<void*>(keyboardHook),
                  reinterpret_cast<void**>(&keyboardOriginal)) &&
          ok;
-    ok = install(hooks.analog, reinterpret_cast<void*>(analogHook),
-                 reinterpret_cast<void**>(&analogOriginal)) &&
-         ok;
+    if (gameBuild.analogHasBindingGroup)
+        ok = install(hooks.analog, reinterpret_cast<void*>(groupedAnalogHook),
+                     reinterpret_cast<void**>(&groupedAnalogOriginal)) &&
+             ok;
+    else
+        ok = install(hooks.analog, reinterpret_cast<void*>(analogHook),
+                     reinterpret_cast<void**>(&analogOriginal)) &&
+             ok;
     ok = install(hooks.acquireWindow, reinterpret_cast<void*>(acquireWindowHook),
                  reinterpret_cast<void**>(&acquireWindowOriginal)) &&
          ok;
     ok = install(hooks.drawUi, reinterpret_cast<void*>(drawUiHook),
                  reinterpret_cast<void**>(&drawUiOriginal)) &&
          ok;
+    if (foveationMode != FoveationMode::off &&
+        !install(hooks.beginRenderPass, reinterpret_cast<void*>(beginRenderPassHook),
+                 reinterpret_cast<void**>(&beginRenderPassOriginal))) {
+        log("Foveation disabled: SDL render pass hook unavailable");
+        foveationMode = FoveationMode::off;
+    }
     ok = install(hooks.endRenderPass, reinterpret_cast<void*>(endRenderPassHook),
                  reinterpret_cast<void**>(&endRenderPassOriginal)) &&
          ok;
@@ -1087,6 +1282,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
         // The process is exiting under the loader lock. Let the OS and runtime
         // reclaim resources, including the loader's already-shutting-down state.
         controllers.release();
+        foveation.release();
         transfer.release();
         xr.release();
     }

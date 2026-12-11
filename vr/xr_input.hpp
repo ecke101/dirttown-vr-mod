@@ -3,6 +3,7 @@
 #include "controller_mapping.hpp"
 #include "controller_profiles.hpp"
 #include "controller_settings.hpp"
+#include <optional>
 
 namespace dtvr {
 class XrInput {
@@ -13,6 +14,9 @@ class XrInput {
     std::wstring controlsFile;
     std::array<XrPath, 2> hands{}, profiles{};
     std::array<XrSpace, 2> aimSpaces{};
+    XrAction gaze = XR_NULL_HANDLE;
+    XrSpace gazeSpace = XR_NULL_HANDLE;
+    bool controllersEnabled = false, synchronized = false;
 #define DT_INPUT_FUNCTIONS(F)                                                                      \
     F(xrStringToPath)                                                                              \
     F(xrPathToString)                                                                              \
@@ -65,20 +69,9 @@ class XrInput {
         return state.isActive ? state.currentState : 0;
     }
 
-  public:
-    ControllerSettings settings;
-    void setup(XrBridge& xr, const wchar_t* file) {
-        bridge = &xr;
-        controlsFile = file;
-        settings = readControllerSettings(file);
-#define DT_INPUT_RESOLVE(name) xr.resolve(#name, name, xr.instance);
-        DT_INPUT_FUNCTIONS(DT_INPUT_RESOLVE)
-#undef DT_INPUT_RESOLVE
+    void setupControllers(XrBridge& xr) {
+        settings = readControllerSettings(controlsFile.c_str());
         hands = {path("/user/hand/left"), path("/user/hand/right")};
-        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
-        std::strcpy(set.actionSetName, "dirttown_controls");
-        std::strcpy(set.localizedActionSetName, "Dirt Town controls");
-        check_xr(xrCreateActionSet(xr.instance, &set, &actionSet), "Create VR control action set");
         create(stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "thumbstick", "Thumbstick");
         create(trigger, XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger");
         create(grip, XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grip");
@@ -143,23 +136,76 @@ class XrInput {
         }
         if (!accepted)
             throw std::runtime_error("Runtime rejected controller binding profiles");
+        for (unsigned i = 0; i < aimSpaces.size(); ++i)
+            createPoseSpace(aim, hands[i], aimSpaces[i]);
+        controllersEnabled = true;
+    }
+
+    void createPoseSpace(XrAction action, XrPath subaction, XrSpace& target) {
+        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        space.action = action;
+        space.subactionPath = subaction;
+        space.poseInActionSpace.orientation.w = 1.f;
+        check_xr(xrCreateActionSpace(bridge->session, &space, &target), "Create VR action space");
+    }
+
+    void setupGaze() {
+        XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+        info.actionType = XR_ACTION_TYPE_POSE_INPUT;
+        std::strcpy(info.actionName, "eye_gaze");
+        std::strcpy(info.localizedActionName, "Eye gaze for foveation");
+        check_xr(xrCreateAction(actionSet, &info, &gaze), "Create eye gaze action");
+        const XrActionSuggestedBinding binding{gaze, path("/user/eyes_ext/input/gaze_ext/pose")};
+        XrInteractionProfileSuggestedBinding suggestion{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggestion.interactionProfile = path("/interaction_profiles/ext/eye_gaze_interaction");
+        suggestion.countSuggestedBindings = 1;
+        suggestion.suggestedBindings = &binding;
+        check_xr(xrSuggestInteractionProfileBindings(bridge->instance, &suggestion),
+                 "Bind eye gaze action");
+        createPoseSpace(gaze, XR_NULL_PATH, gazeSpace);
+    }
+
+  public:
+    ControllerSettings settings;
+    void setup(XrBridge& xr, const wchar_t* file, bool enableControllers, bool trackGaze) {
+        bridge = &xr;
+        controlsFile = file;
+#define DT_INPUT_RESOLVE(name) xr.resolve(#name, name, xr.instance);
+        DT_INPUT_FUNCTIONS(DT_INPUT_RESOLVE)
+#undef DT_INPUT_RESOLVE
+        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+        std::strcpy(set.actionSetName, "dirttown_controls");
+        std::strcpy(set.localizedActionSetName, "Dirt Town controls");
+        check_xr(xrCreateActionSet(xr.instance, &set, &actionSet), "Create VR control action set");
+        if (enableControllers) {
+            try {
+                setupControllers(xr);
+            } catch (const std::exception& e) {
+                if (!trackGaze)
+                    throw;
+                std::printf("VR controls unavailable: %s\n", e.what());
+            }
+        }
+        if (trackGaze) {
+            try {
+                setupGaze();
+            } catch (const std::exception& e) {
+                std::printf("Eye gaze unavailable, using fixed foveation: %s\n", e.what());
+            }
+        }
+        if (!controllersEnabled && !gazeSpace)
+            return;
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
         attach.countActionSets = 1;
         attach.actionSets = &actionSet;
         check_xr(xrAttachSessionActionSets(xr.session, &attach), "Attach VR controls");
-        for (unsigned i = 0; i < aimSpaces.size(); ++i) {
-            XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
-            space.action = aim;
-            space.subactionPath = hands[i];
-            space.poseInActionSpace.orientation.w = 1.f;
-            check_xr(xrCreateActionSpace(xr.session, &space, &aimSpaces[i]),
-                     "Create menu pointer space");
-        }
-        std::puts("VR thumbstick/button actions attached.");
+        if (controllersEnabled)
+            std::puts("VR thumbstick/button actions attached.");
     }
     ControllerInput sample() {
         ControllerInput input;
-        if (!bridge || !bridge->running || !bridge->focused)
+        synchronized = false;
+        if ((!controllersEnabled && !gazeSpace) || !bridge->running || !bridge->focused)
             return input;
         XrActiveActionSet active{actionSet, XR_NULL_PATH};
         XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -169,6 +215,9 @@ class XrInput {
         if (result == XR_SESSION_NOT_FOCUSED)
             return input;
         check_xr(result, "Synchronize VR controls");
+        synchronized = true;
+        if (!controllersEnabled)
+            return input;
         input.focused = true;
         for (unsigned i = 0; i < 2; ++i) {
             XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -209,6 +258,25 @@ class XrInput {
         }
         return input;
     }
+    std::optional<XrQuaternionf> locateGaze() {
+        if (!gazeSpace || !synchronized || !bridge->focused)
+            return {};
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = gaze;
+        XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+        if (XR_FAILED(xrGetActionStatePose(bridge->session, &info, &state)) || !state.isActive)
+            return {};
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        constexpr XrSpaceLocationFlags required =
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        if (XR_FAILED(bridge->xrLocateSpace(gazeSpace, bridge->localSpace,
+                                            bridge->frame.predictedDisplayTime, &location)) ||
+            (location.locationFlags & required) != required)
+            return {};
+        const auto& q = location.pose.orientation;
+        const float norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        return std::abs(norm - 1.f) < .01f ? std::optional<XrQuaternionf>{q} : std::nullopt;
+    }
     bool locateAim(unsigned hand, XrSpace reference, XrPosef& pose) {
         XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
         info.action = aim;
@@ -225,6 +293,8 @@ class XrInput {
         return true;
     }
     ~XrInput() {
+        if (gazeSpace)
+            bridge->xrDestroySpace(gazeSpace);
         for (auto space : aimSpaces)
             if (space)
                 bridge->xrDestroySpace(space);
