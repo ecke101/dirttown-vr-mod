@@ -148,3 +148,23 @@ class NativeLauncherTests(unittest.TestCase):
                 (game / 'dirttown.exe').write_bytes(image)
                 result = self.call('hook-test', '--game', str(game), success=False)
                 self.assertIn(error, result['error'])
+
+    @unittest.skipUnless(os.environ.get('DTVR_TEST_FULL_EXE'), 'requires the reference full game')
+    def test_seated_dozer_lookup_identity(self):
+        from pefile import PE
+
+        reference = Path(os.environ['DTVR_TEST_FULL_EXE']).read_bytes()
+        if hashlib.sha256(reference).hexdigest() != (
+                '669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1'):
+            self.skipTest('requires build 27290801')
+        pe = PE(data=reference, fast_load=True)
+        self.addCleanup(pe.close)
+        game = self.root / 'Game'
+        game.mkdir()
+        image = bytearray(reference)
+        # A nearby thunk has the same collection lookup shape and handles a different machine.
+        operand = 0x899EF0 + 0x66F7
+        struct.pack_into('<i', image, pe.get_offset_from_rva(operand), 0xC51BE0 - operand - 4)
+        (game / 'dirttown.exe').write_bytes(image)
+        result = self.call('hook-test', '--game', str(game), success=False)
+        self.assertIn('Unexpected seated dozer lookup target', result['error'])

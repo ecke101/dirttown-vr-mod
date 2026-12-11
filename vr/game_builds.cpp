@@ -253,6 +253,8 @@ struct GameProfile {
     GameLayout layout;
     TaskCardLayout taskCard;
     bool analogHasBindingGroup = false;
+    uint32_t seatedDozerCall = 0;
+    std::array<uint32_t, 4> dozerStickBindingRows{};
 };
 
 constexpr GameProfile profiles[]{
@@ -305,10 +307,22 @@ constexpr GameProfile profiles[]{
      0x8b80, 0xd727, 0x11652, 0xa6b, 0xa65,
      0xc1, 0xf9,
      {0x680, 0x6e8, 0x1450, 0x14b8},
-     {fullViewSize, 0x138, 0xb88, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e80, 0xa58},
+     {fullViewSize, 0x138, 0xb88, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e48, 0xa58},
      {0x1b23f, 0xd00, 0x5f28, 0x5e58, 0x16788, 0x16768, 0x24c0, 0x16be0, 0x119e0, 0x23c8},
-     true},
+     true, 0x66f7, {0x12b0, 0x1318, 0x1380, 0x13e8}},
 };
+
+void checkBinding(const GameImage& image, uint32_t row, std::string_view name, uint8_t channel) {
+    const auto entry = image.region(row, 0x2b, readable);
+    const auto address = read<uint64_t>(entry, 0);
+    if (address < image.base || address - image.base > UINT32_MAX)
+        throw std::runtime_error("Invalid vehicle binding name address");
+    const auto actual = image.region(static_cast<uint32_t>(address - image.base),
+                                      static_cast<uint32_t>(name.size() + 1), readable);
+    if (actual.empty() || actual.back() != '\0' || actual.substr(0, name.size()) != name ||
+        entry[0x2a] != static_cast<char>(channel))
+        throw std::runtime_error("Changed vehicle binding: " + std::string(name));
+}
 
 void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& profile) {
     // Following the analog routine's table reference confirms the channels
@@ -321,17 +335,14 @@ void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& p
     }
     constexpr std::array<std::string_view, 4> names{"loader.lift", "loader.curl",
                                                     "dozer.blade_angle", "dozer.blade_pitch"};
-    for (size_t i = 0; i < names.size(); ++i) {
-        const auto row = table + profile.bindingRows[i];
-        const auto entry = image.region(row - 8, 0x2b, readable);
-        const auto address = read<uint64_t>(entry, 0);
-        if (address < image.base || address - image.base > UINT32_MAX)
-            throw std::runtime_error("Invalid hydraulic binding name address");
-        const auto name = image.region(static_cast<uint32_t>(address - image.base),
-                                       static_cast<uint32_t>(names[i].size() + 1), readable);
-        if (name.empty() || name.back() != '\0' || name.substr(0, name.size() - 1) != names[i] ||
-            entry[0x2a] != static_cast<char>(4 + i))
-            throw std::runtime_error("Changed hydraulic bindings");
+    for (size_t i = 0; i < names.size(); ++i)
+        checkBinding(image, table - 8 + profile.bindingRows[i], names[i], 4 + i);
+    if (profile.dozerStickBindingRows[0]) {
+        const auto& rows = profile.dozerStickBindingRows;
+        checkBinding(image, table - 8 + rows[0], "dozer.throttle", 10);
+        checkBinding(image, table - 8 + rows[1], "dozer.steer", 11);
+        checkBinding(image, table - 8 + rows[2], "dozer.lift", 4);
+        checkBinding(image, table - 8 + rows[3], "dozer.curl", 5);
     }
 }
 
@@ -389,6 +400,8 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     build.selectTool = findFunction(image, profile.selectTool, "tool selection");
     build.findLoader = findFunction(image, profile.findLoader, "loader lookup");
     build.findDozer = findFunction(image, profile.findDozer, "dozer lookup");
+    if (profile.seatedDozerCall)
+        checkTarget(image, playUi + profile.seatedDozerCall, build.findDozer, "seated dozer lookup");
 
     const auto first = findFunction(image, profile.play1, "play render caller");
     const auto second = findFunction(image, profile.play2, "alternate play render caller");
@@ -414,6 +427,7 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     }
 
     checkBindings(image, hooks.analog, profile);
+    build.directDozerSticks = profile.dozerStickBindingRows[0] != 0;
     resolveSdl(image, build);
     return build;
 }

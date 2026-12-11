@@ -164,33 +164,30 @@ const bool* keyboardHook(int* count) {
             combined[i] = true;
     return combined.data();
 }
-float routeHydraulics(float native, uint8_t channel, uint8_t device, uint8_t context) {
-    if (device != 1 || channel < 4 || channel > 7)
+float routeVehicleAnalog(float native, uint8_t channel, uint8_t device, uint8_t context) {
+    if (device != 1 || channel < 4 || channel > 11 || channel == 8 || channel == 9)
         return native;
     const auto state = virtualPad.snapshot();
-    const float result = dtvr::hydraulicControl(state, channel, device, native);
-    const bool loader = state.directLoader && (channel == 4 || channel == 5);
-    const bool dozer = state.directDozer && (channel == 6 || channel == 7);
-    if (debugInput && (loader || dozer)) {
-        thread_local ULONGLONG previous = 0;
+    const float result = dtvr::vehicleAnalogControl(state, channel, device, native);
+    if (debugInput && result != native) {
+        thread_local std::array<ULONGLONG, 12> previous{};
         const auto now = GetTickCount64();
-        const float axis = loader ? state.loaderAxes[channel - 4] : state.dozerAxes[channel - 6];
-        if (now - previous >= 1000 && axis != 0) {
-            log("VR %s hydraulic: channel=%u context=%u native=%.3f routed=%.3f",
-                loader ? "loader" : "dozer", channel, context, native, result);
-            previous = now;
+        if (now - previous[channel] >= 1000) {
+            log("VR %s analog: channel=%u context=%u native=%.3f routed=%.3f",
+                state.directLoader ? "loader" : "dozer", channel, context, native, result);
+            previous[channel] = now;
         }
     }
     return result;
 }
 float analogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, void* source) {
-    return routeHydraulics(analogOriginal(input, channel, device, context, source), channel, device,
-                           context);
+    return routeVehicleAnalog(analogOriginal(input, channel, device, context, source), channel,
+                              device, context);
 }
 float groupedAnalogHook(void* input, uint8_t channel, uint8_t device, uint8_t context, void* source,
                         int group) {
-    return routeHydraulics(groupedAnalogOriginal(input, channel, device, context, source, group),
-                           channel, device, context);
+    return routeVehicleAnalog(groupedAnalogOriginal(input, channel, device, context, source, group),
+                              channel, device, context);
 }
 struct ControlContext {
     bool onFoot = false, seated = false, dozer = false, loader = false, gradeHold = false,
@@ -270,6 +267,7 @@ void updateControllers(bool active, void* world) {
         input.seated = context.seated;
         input.dozer = context.dozer;
         input.loader = context.loader;
+        input.directDozerSticks = gameBuild.directDozerSticks;
         auto pad = dtvr::mapControllers(input, controllers->settings);
         const int toolStep =
             toolBelt.update(input, controllers->settings, context.onFoot && !pauseUiBuilt, pad);

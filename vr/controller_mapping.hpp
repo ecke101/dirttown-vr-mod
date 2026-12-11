@@ -12,7 +12,7 @@ struct HandInput {
 };
 struct ControllerInput {
     std::array<HandInput, 2> hands;
-    bool focused = false, seated = false, dozer = false, loader = false;
+    bool focused = false, seated = false, dozer = false, loader = false, directDozerSticks = false;
 };
 struct PadState {
     std::array<int16_t, 6> axes{{0, 0, 0, 0, -32768, -32768}};
@@ -20,13 +20,16 @@ struct PadState {
     uint64_t keys = 0;
     std::array<float, 2> loaderAxes{};
     std::array<float, 2> dozerAxes{};
+    std::array<float, 2> dozerBladeStick{}, dozerDriveStick{};
     bool directLoader = false;
     bool directDozer = false;
+    bool directDozerSticks = false;
 };
 struct ControllerSettings {
     float deadzone = .12f, gripThreshold = .55f;
     bool swapHands = false, leftInvertX = false, leftInvertY = false, rightInvertX = false,
          rightInvertY = false;
+    bool dozerBladeOnLeft = false;
 };
 inline float cleanAxis(float value) {
     return std::isfinite(value) ? std::clamp(value, -1.f, 1.f) : 0.f;
@@ -124,19 +127,40 @@ inline PadState mapControllers(const ControllerInput& input,
     out.buttons[8] = right.click;
     out.buttons[9] = lb;
     out.buttons[10] = rb;
-    // A dozer's native right-stick implement axes require LB. Select that
-    // layer automatically, leaving the left drive stick completely separate.
-    // Do not force LB in other machines: it reverses an excavator's left track.
-    if (input.dozer && right.active)
-        out.buttons[9] = true;
-    // Dozer triggers angle the blade, or pitch it while holding the left grip.
-    // Route analog implement input directly so triggers cannot also drive it.
-    if (input.dozer && (left.active || right.active)) {
-        out.directDozer = true;
-        out.dozerAxes[lb ? 1 : 0] =
-            stickAxis(triggerValue(right.trigger) - triggerValue(left.trigger), settings.deadzone) /
-            32767.f;
-        out.axes[4] = out.axes[5] = -32768;
+    if (input.dozer) {
+        const auto& blade = settings.dozerBladeOnLeft ? left : right;
+        const auto& drive = settings.dozerBladeOnLeft ? right : left;
+        out.buttons[8] = blade.click;
+        if (settings.dozerBladeOnLeft) {
+            std::swap(out.axes[0], out.axes[2]);
+            std::swap(out.axes[1], out.axes[3]);
+        }
+        if (input.directDozerSticks) {
+            // Send dozer actions directly so the native camera bindings never see the sticks.
+            out.directDozerSticks = true;
+            out.dozerBladeStick = {out.axes[3] / 32767.f, -out.axes[2] / 32767.f};
+            out.dozerDriveStick = {-out.axes[1] / 32767.f, out.axes[0] / 32767.f};
+            std::fill_n(out.axes.begin(), 4, 0);
+        } else if (blade.active) {
+            // Older builds use LB to select the native right-stick implement layer.
+            out.buttons[9] = true;
+        }
+        if (left.active || right.active) {
+            out.directDozer = true;
+            out.dozerAxes[lb ? 1 : 0] =
+                stickAxis(triggerValue(right.trigger) - triggerValue(left.trigger),
+                          settings.deadzone) / 32767.f;
+            out.axes[4] = out.axes[5] = -32768;
+        }
+        // Hold the drive stick click for the native d-pad blade angle/pitch controls.
+        if (drive.click) {
+            out.axes[2] = out.axes[3] = 0;
+            out.dozerBladeStick = {};
+            out.buttons[11] = blade.y > .5f;
+            out.buttons[12] = blade.y < -.5f;
+            out.buttons[13] = blade.x < -.5f;
+            out.buttons[14] = blade.x > .5f;
+        }
     }
     // Feed the loader's native hydraulic channels separately. Exposing these
     // axes as RS would also feed camera look and custom click-modifier bindings.
@@ -144,14 +168,6 @@ inline PadState mapControllers(const ControllerInput& input,
         out.directLoader = true;
         out.loaderAxes = {out.axes[3] / 32767.f, -out.axes[2] / 32767.f};
         out.axes[2] = out.axes[3] = 0;
-    }
-    // Hold the left stick click for the native d-pad blade angle/pitch controls.
-    if (left.click && input.dozer) {
-        out.axes[2] = out.axes[3] = 0;
-        out.buttons[11] = right.y > .5f;
-        out.buttons[12] = right.y < -.5f;
-        out.buttons[13] = right.x < -.5f;
-        out.buttons[14] = right.x > .5f;
     }
     // These game actions have no default gamepad binding. Merge only their
     // keyboard-state bits inside this game process; never send OS key events.
@@ -169,17 +185,23 @@ inline PadState mapControllers(const ControllerInput& input,
         out.axes[2] = out.axes[3] = 0;
         out.loaderAxes = {};
         out.dozerAxes = {};
+        out.dozerBladeStick = {};
+        out.dozerDriveStick = {};
     }
     return out;
 }
-inline float hydraulicControl(const PadState& state, unsigned channel, unsigned device,
-                              float native) {
+inline float vehicleAnalogControl(const PadState& state, unsigned channel, unsigned device,
+                                  float native) {
     if (device != 1)
         return native;
     if (state.directLoader && (channel == 4 || channel == 5))
         return std::clamp(native + state.loaderAxes[channel - 4], -1.f, 1.f);
+    if (state.directDozerSticks && (channel == 4 || channel == 5))
+        return std::clamp(native + state.dozerBladeStick[channel - 4], -1.f, 1.f);
     if (state.directDozer && (channel == 6 || channel == 7))
         return std::clamp(native + state.dozerAxes[channel - 6], -1.f, 1.f);
+    if (state.directDozerSticks && (channel == 10 || channel == 11))
+        return std::clamp(native + state.dozerDriveStick[channel - 10], -1.f, 1.f);
     return native;
 }
 inline bool freshControllerInput(uint64_t updated, uint64_t now) {
@@ -220,13 +242,14 @@ inline void verifyControllerMapping() {
     pad = mapControllers(input);
     require(pad.directLoader && pad.axes[2] == 0 && pad.axes[3] == 0 && !pad.buttons[8] &&
             !pad.buttons[9]);
-    require(hydraulicControl(pad, 4, 1, 0) == -1 && hydraulicControl(pad, 5, 1, 0) == -1);
-    require(hydraulicControl(pad, 4, 0, .25f) == .25f && hydraulicControl(pad, 4, 2, .25f) == .25f);
-    require(hydraulicControl(pad, 6, 1, .25f) == .25f &&
-            hydraulicControl(PadState{}, 4, 1, .25f) == .25f);
+    require(vehicleAnalogControl(pad, 4, 1, 0) == -1 && vehicleAnalogControl(pad, 5, 1, 0) == -1);
+    require(vehicleAnalogControl(pad, 4, 0, .25f) == .25f &&
+            vehicleAnalogControl(pad, 4, 2, .25f) == .25f);
+    require(vehicleAnalogControl(pad, 6, 1, .25f) == .25f &&
+            vehicleAnalogControl(PadState{}, 4, 1, .25f) == .25f);
     input.hands[1].x = .56f;
     pad = mapControllers(input);
-    require(std::abs(hydraulicControl(pad, 5, 1, 0) + .5f) < .0001f);
+    require(std::abs(vehicleAnalogControl(pad, 5, 1, 0) + .5f) < .0001f);
     input.loader = false;
     input.seated = true;
     input.hands[1].x = input.hands[1].y = 0;
@@ -288,24 +311,25 @@ inline void verifyControllerMapping() {
     require(pad.directDozer && pad.dozerAxes[0] == -1 && pad.dozerAxes[1] == 0);
     require(pad.axes[1] == -32767 && pad.axes[2] == 32767 && pad.axes[4] == -32768 &&
             pad.axes[5] == -32768);
-    require(hydraulicControl(pad, 6, 1, 0) == -1 && hydraulicControl(pad, 7, 1, 0) == 0);
-    require(hydraulicControl(pad, 6, 0, .25f) == .25f && hydraulicControl(pad, 6, 2, .25f) == .25f);
-    require(hydraulicControl(pad, 4, 1, .25f) == .25f &&
-            hydraulicControl(PadState{}, 6, 1, .25f) == .25f);
+    require(vehicleAnalogControl(pad, 6, 1, 0) == -1 && vehicleAnalogControl(pad, 7, 1, 0) == 0);
+    require(vehicleAnalogControl(pad, 6, 0, .25f) == .25f &&
+            vehicleAnalogControl(pad, 6, 2, .25f) == .25f);
+    require(vehicleAnalogControl(pad, 4, 1, .25f) == .25f &&
+            vehicleAnalogControl(PadState{}, 6, 1, .25f) == .25f);
     input.hands[0].trigger = 0;
     input.hands[1].trigger = .56f;
     pad = mapControllers(input);
-    require(std::abs(hydraulicControl(pad, 6, 1, 0) - .5f) < .0001f);
+    require(std::abs(vehicleAnalogControl(pad, 6, 1, 0) - .5f) < .0001f);
     input.hands[1].trigger = 1;
     pad = mapControllers(input);
-    require(hydraulicControl(pad, 6, 1, .5f) == 1);
+    require(vehicleAnalogControl(pad, 6, 1, .5f) == 1);
     input.hands[0].grip = 1;
     pad = mapControllers(input);
-    require(pad.dozerAxes[0] == 0 && hydraulicControl(pad, 7, 1, 0) == 1);
+    require(pad.dozerAxes[0] == 0 && vehicleAnalogControl(pad, 7, 1, 0) == 1);
     input.hands[0].trigger = 1;
     input.hands[1].trigger = 0;
     pad = mapControllers(input);
-    require(pad.dozerAxes[0] == 0 && hydraulicControl(pad, 7, 1, 0) == -1);
+    require(pad.dozerAxes[0] == 0 && vehicleAnalogControl(pad, 7, 1, 0) == -1);
     input.hands[1].trigger = 1;
     pad = mapControllers(input);
     require(pad.dozerAxes == std::array<float, 2>{}); // opposing triggers cancel
@@ -327,11 +351,35 @@ inline void verifyControllerMapping() {
     input.hands[0].click = input.hands[1].click = false;
     input.dozer = false;
     pad = mapControllers(input);
-    require(!pad.directDozer && pad.axes[5] == 32767 && hydraulicControl(pad, 7, 1, .25f) == .25f);
+    require(!pad.directDozer && pad.axes[5] == 32767 &&
+            vehicleAnalogControl(pad, 7, 1, .25f) == .25f);
     input.dozer = true;
     settings = ControllerSettings{};
     settings.swapHands = true;
     pad = mapControllers(input, settings);
-    require(hydraulicControl(pad, 6, 1, 0) == -1 && pad.dozerAxes[1] == 0);
+    require(vehicleAnalogControl(pad, 6, 1, 0) == -1 && pad.dozerAxes[1] == 0);
+
+    settings = {};
+    settings.dozerBladeOnLeft = true;
+    input = {};
+    input.focused = input.seated = input.dozer = input.directDozerSticks = true;
+    input.hands[0] = {-1, -1, 0, 0, true};
+    input.hands[1] = {1, 1, 0, 0, true};
+    pad = mapControllers(input, settings);
+    require(pad.axes == PadState{}.axes && !pad.buttons[9]);
+    require(vehicleAnalogControl(pad, 4, 1, 0) == 1 && vehicleAnalogControl(pad, 5, 1, 0) == 1);
+    require(vehicleAnalogControl(pad, 10, 1, 0) == 1 && vehicleAnalogControl(pad, 11, 1, 0) == 1);
+    require(vehicleAnalogControl(pad, 10, 0, .25f) == .25f &&
+            vehicleAnalogControl(pad, 11, 2, .25f) == .25f);
+    input.hands[1].click = true;
+    pad = mapControllers(input, settings);
+    require(pad.dozerBladeStick == std::array<float, 2>{} && !pad.buttons[8] && pad.buttons[12] &&
+            pad.buttons[13]);
+    input.hands[0].click = true;
+    pad = mapControllers(input, settings);
+    require(pad.buttons[6] && pad.dozerDriveStick == std::array<float, 2>{});
+    input.dozer = input.hands[0].click = input.hands[1].click = false;
+    pad = mapControllers(input, settings);
+    require(!pad.directDozerSticks && pad.axes[0] == -32767 && pad.axes[2] == 32767);
 }
 } // namespace dtvr

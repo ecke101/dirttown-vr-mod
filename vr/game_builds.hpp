@@ -58,7 +58,7 @@ struct GameBuild {
     uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, pauseVisibilityOffset, taskWidget;
     TaskCardLayout taskCard;
     GameLayout layout;
-    bool analogHasBindingGroup;
+    bool analogHasBindingGroup, directDozerSticks;
 };
 
 // A file image uses section file offsets. Pass the actual module address for

@@ -53,6 +53,8 @@ Controls
   1x uses the eye spacing reported by OpenXR. Only eye separation changes;
   leaning and camera orbit keep their normal movement. Resets to 1x on restart.
 * Dozer: left stick drives/steers; right stick lifts/rolls the blade.
+  Set ``dozer_blade_on_left=1`` under ``[controls]`` in ``controls.ini``
+  to use the left stick for the blade and the right stick for driving.
   Left/right triggers angle the blade left/right. Hold the left grip with the
   triggers to adjust forward/back pitch. Triggers do not drive the dozer.
 * Walking: left stick moves; right stick turns/looks. Head tracking also works.
@@ -65,8 +67,9 @@ Controls
 * B/right secondary: toggle grade hold. Leave it off for manual blade control.
 * Y/left secondary: enter/exit. X/left primary: interact.
 * Right grip + B/right secondary: free tilt. Left grip + Y: tailgate action.
-* Left-stick click + right stick: dozer blade angle/pitch.
-* Right-stick click: change camera. Both stick clicks: pause/menu.
+* Hold the dozer's drive stick click and move the blade stick for blade angle/pitch.
+* Right-stick click: change camera. In a dozer, click the blade stick for this.
+  Both stick clicks open the pause menu.
 * Triggers and grips otherwise follow the game's native vehicle bindings.
 
 The main menu and site browser appear on a panel placed in front of you.
@@ -122,6 +125,14 @@ the bundled dependency notices.
 ``--both-eyes``, ``--fixed-resolution`` and ``--foveation off`` override saved
 rendering options for the current launch.
 
+On Linux with WiVRn, a saved SteamVR path can make Proton open Dirt Town
+on the desktop even when the launcher detects the headset. If XRizer is
+installed under ``/opt/xrizer``, point Proton to its OpenVR paths file for
+this launch::
+
+    VR_PATHREG_OVERRIDE=/opt/xrizer/openvrpaths.vrpath ./dirttown-vr \
+        launch --runtime /usr/share/openxr/1/openxr_wivrn.json
+
 ``hook-test`` verifies the detected addresses and installs the hooks with the
 game's main thread suspended. It exits before game logic or an OpenXR session
 starts. See ``inject.log`` for the detected hook offsets and installer results.
@@ -162,5 +173,5 @@ must run on the target system.
 from the four reference executables named in its help. It uses Capstone 5.0.7
 and pefile 2024.8.26. Building or running the launcher uses the checked-in data.
 Set ``DTVR_TEST_FULL_EXE`` to a build 27140130, 27184849 or 27290801 executable
-and install pefile to include the SDL slot-swap regression cases in the Python
-test suite.
+and install pefile to include the game hook regression cases in the Python test
+suite.

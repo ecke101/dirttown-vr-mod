@@ -25,6 +25,7 @@ inline ControllerSettings readControllerSettings(const wchar_t* file) {
     out.deadzone = number(L"deadzone", .12f, 0, .8f);
     out.gripThreshold = number(L"grip_threshold", .55f, .05f, .95f);
     out.swapHands = flag(L"swap_hands");
+    out.dozerBladeOnLeft = flag(L"dozer_blade_on_left");
     out.leftInvertX = flag(L"invert_left_x");
     out.leftInvertY = flag(L"invert_left_y");
     out.rightInvertX = flag(L"invert_right_x");
