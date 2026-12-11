@@ -48,6 +48,19 @@ FULL_27184849 = {
     "playUi": 0x7C18B0, "finalizeUi": 0x18152F0,
     "taskWidget": 0x12A2A70, "selectTool": 0xCF56C0,
 }
+FULL_27290801 = {
+    "render": 0xBE7B20, "vertex": 0x1361EE0, "fragment": 0x1361FA0,
+    "projection": 0xDFD50, "resize": 0xBAB450, "submit": 0x1499E40,
+    "analog": 0x10B00, "onFoot": 0xC51DA0, "findLoader": 0xC50CC0,
+    "findDozer": 0xC51BE0, "play1": 0x87F730, "play2": 0x915590,
+    "targets": 0xBAB1C0, "view": 0xBCA610, "walkerLookup": 0xC3E320,
+    "loaderLookup": 0xC3D930, "dozerLookup": 0xC3AEB0,
+    "sdlInit": 0x132BB90, "sdlPopulate": 0x1326E60,
+    "drawUi": 0x1816190, "uiNewFrame": 0x1814C80,
+    "syncUiScale": 0x8CEB60, "setUiScale": 0x1289A20,
+    "playUi": 0x899EF0, "finalizeUi": 0x178DBF0,
+    "taskWidget": 0x1242120, "selectTool": 0xCAE900, "bindingDefaults": 0xA190,
+}
 
 # Each row describes a verified SDL API slot. The first two operands belong
 # to its wrapper (dispatch and initialization). The last two belong to the
@@ -149,15 +162,17 @@ def main():
     parser.add_argument("demo", type=Path, help="Dirt Town Demo Steam build 26690600")
     parser.add_argument("full", type=Path, help="Dirt Town Steam build 27140130")
     parser.add_argument("full_27184849", type=Path, help="Dirt Town Steam build 27184849")
+    parser.add_argument("full_27290801", type=Path, help="Dirt Town Steam build 27290801")
     args = parser.parse_args()
     demo = Image(args.demo, "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
     full = Image(args.full, "2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee")
     updated = Image(args.full_27184849, "7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140")
+    current = Image(args.full_27290801, "669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1")
     demo_code = {name: demo.fingerprint(rva) for name, rva in DEMO.items()}
     full_code = {name: full.fingerprint(rva) for name, rva in FULL.items()}
     print("""#pragma once
 
-// Generated from Demo build 26690600 and full-game builds 27140130 and 27184849.
+// Generated from Demo build 26690600 and full-game builds 27140130, 27184849 and 27290801.
 // The masks skip four-byte RIP-relative operands and branches leaving a
 // function. All other bytes, including stack/object offsets and branches
 // inside the function, participate in the hash.
@@ -171,21 +186,24 @@ namespace dtvr {""")
             if name not in common:
                 emit_signature(edition + name[0].upper() + name[1:] + "Code", signature)
 
-    updated_code = {name: updated.fingerprint(rva) for name, rva in FULL_27184849.items()}
-    for name, signature in updated_code.items():
-        if signature != full_code[name]:
-            emit_signature("build27184849" + name[0].upper() + name[1:] + "Code", signature)
-
-    if not {"sdlInit", "sdlPopulate"} <= common or any(
-        updated_code[name] != full_code[name] for name in ("sdlInit", "sdlPopulate")
-    ):
+    if not {"sdlInit", "sdlPopulate"} <= common:
         raise ValueError("SDL table initialization differs between the reference builds")
+    for build, image, routines in ((27184849, updated, FULL_27184849),
+                                   (27290801, current, FULL_27290801)):
+        for name, rva in routines.items():
+            signature = image.fingerprint(rva)
+            if signature == full_code.get(name):
+                continue
+            if name in ("sdlInit", "sdlPopulate"):
+                raise ValueError(f"SDL table initialization changed in build {build}")
+            emit_signature(f"build{build}" + name[0].upper() + name[1:] + "Code", signature)
     rows = []
     identities = set()
     for name, slot, dispatch, initialize, source, store, indirect in SDL_APIS:
         profiles = []
         for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60),
-                                       (updated, FULL_27184849, 0x1B5D040)):
+                                       (updated, FULL_27184849, 0x1B5D040),
+                                       (current, FULL_27290801, 0x1BAFD80)):
             init, populate = routines["sdlInit"], routines["sdlPopulate"]
             wrapper = image.pointer(table + slot * 8)
             if (image.relative(init + 0x106) != table or image.relative(init + 0xa8) != table

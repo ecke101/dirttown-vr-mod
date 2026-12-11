@@ -12,7 +12,7 @@ inline constexpr std::string_view steamAppId(GameEdition edition) {
 
 struct GameHooks {
     uint32_t render, vertex, fragment, projection, resize, submit, keyboard, analog;
-    uint32_t acquireWindow, drawUi, endRenderPass, uiNewFrame, finalizeUi;
+    uint32_t acquireWindow, drawUi, beginRenderPass, endRenderPass, uiNewFrame, finalizeUi;
 };
 
 inline constexpr unsigned demoViewSize = 0x6d0, fullViewSize = 0x850;
@@ -40,12 +40,13 @@ enum class SdlSlot : uint32_t {
 struct GameLayout {
     uint32_t viewSize, colorTarget, normalTarget, renderWidth;
     uint32_t playerEntity, machines, loaderCollection, secondLoaderCollection, dozerCollection;
+    uint32_t equippedTool;
 };
 
 struct TaskCardLayout {
     uint32_t worldFromStack, selectionFromStack, jobs;
     // World-relative arguments to the game's task widget, in calling order.
-    uint32_t widgetState, active, arg3, arg5, arg6;
+    uint32_t widgetState, active, arg3, arg4, arg5, arg6, arg8;
 };
 
 struct GameBuild {
@@ -57,6 +58,7 @@ struct GameBuild {
     uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, pauseVisibilityOffset, taskWidget;
     TaskCardLayout taskCard;
     GameLayout layout;
+    bool analogHasBindingGroup;
 };
 
 // A file image uses section file offsets. Pass the actual module address for

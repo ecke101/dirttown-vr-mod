@@ -21,6 +21,7 @@
 #include <openxr/openxr_platform.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include <string>
 #include <vector>
 #include "tracking_origin.hpp"
+#include "render_performance.hpp"
 
 namespace dtvr {
 using Microsoft::WRL::ComPtr;
@@ -111,6 +113,7 @@ class XrBridge {
     Eye panel;
     XrSystemGraphicsProperties graphicsProperties{};
     std::array<XrView, 2> views{{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}};
+    std::array<XrView, 2> submittedViews{};
     XrFrameState frame{XR_TYPE_FRAME_STATE};
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
     XrViewStateFlags viewStateFlags = 0;
@@ -129,7 +132,8 @@ class XrBridge {
     HANDLE interopEvent = nullptr;
     uint64_t interopValue = 0;
     bool running = false, quit = false, visible = false, frameBegun = false;
-    bool focused = false, picoControllerProfile = false;
+    bool focused = false, picoControllerProfile = false, eyeGazeSupported = false;
+    double waitMilliseconds = 0;
     uint64_t frameCount = 0;
 
     template <class T> void resolve(const char* name, T& pointer, XrInstance handle) {
@@ -137,7 +141,7 @@ class XrBridge {
         if (!pointer)
             throw std::runtime_error(std::string("Missing OpenXR function: ") + name);
     }
-    void prepare(const wchar_t* loaderPath) {
+    void prepare(const wchar_t* loaderPath, bool requestGaze = false) {
         loader = LoadLibraryW(loaderPath);
         if (!loader)
             throw std::runtime_error("Cannot load the Khronos openxr_loader.dll (Win32 " +
@@ -176,6 +180,13 @@ class XrBridge {
             });
         if (picoControllerProfile)
             enabled.push_back(XR_BD_CONTROLLER_INTERACTION_EXTENSION_NAME);
+        const bool gazeExtension = requestGaze &&
+            std::any_of(extensions.begin(), extensions.end(), [](const auto& extension) {
+                return std::strcmp(extension.extensionName,
+                                   XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME) == 0;
+            });
+        if (gazeExtension)
+            enabled.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
         XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
         std::strcpy(info.applicationInfo.applicationName, "Dirt Town VR prototype");
         info.applicationInfo.applicationVersion = 1;
@@ -197,7 +208,12 @@ class XrBridge {
         systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
         check_xr(xrGetSystem(instance, &systemInfo, &system), "Find connected headset");
         XrSystemProperties systemProperties{XR_TYPE_SYSTEM_PROPERTIES};
+        XrSystemEyeGazeInteractionPropertiesEXT gaze{
+            XR_TYPE_SYSTEM_EYE_GAZE_INTERACTION_PROPERTIES_EXT};
+        if (gazeExtension)
+            systemProperties.next = &gaze;
         check_xr(xrGetSystemProperties(instance, system, &systemProperties), "Read headset");
+        eyeGazeSupported = gaze.supportsEyeGazeInteraction == XR_TRUE;
         graphicsProperties = systemProperties.graphicsProperties;
         std::printf("Headset: %s; orientation tracking %u; position tracking %u\n",
                     systemProperties.systemName,
@@ -396,7 +412,10 @@ class XrBridge {
         if (!running || quit)
             return false;
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
+        const auto started = std::chrono::steady_clock::now();
         check_xr(xrWaitFrame(session, &wait, &frame), "Wait for VR frame");
+        waitMilliseconds = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started).count();
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
         check_xr(xrBeginFrame(session, &begin), "Begin VR frame");
         frameBegun = true;
@@ -425,9 +444,10 @@ class XrBridge {
         check_xr(xrWaitSwapchainImage(target.swapchain, &wait), "Wait for OpenXR image");
         target.ready = true;
     }
-    void acquire() {
-        for (auto& eye : eyes)
-            acquireImage(eye);
+    void acquire(unsigned mask = bothEyes) {
+        for (unsigned i = 0; i < eyes.size(); ++i)
+            if (mask & (1u << i))
+                acquireImage(eyes[i]);
     }
     void releaseImage(Eye& target) {
         if (!target.ready)
@@ -436,19 +456,22 @@ class XrBridge {
         check_xr(xrReleaseSwapchainImage(target.swapchain, &release), "Release OpenXR image");
         target.ready = false;
     }
-    void endFrame(bool stereo, const XrCompositionLayerQuad* quad = nullptr) {
+    void endFrame(bool stereo, const XrCompositionLayerQuad* quad = nullptr,
+                  unsigned updatedEyes = bothEyes) {
         if (!frameBegun)
             return;
         std::array<XrCompositionLayerProjectionView, 2> projections{
             {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
              {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
         if (useD3D11 && (stereo || quad))
-            copyD3D11Eyes(stereo, quad != nullptr);
+            copyD3D11Eyes(stereo ? updatedEyes : 0, quad != nullptr);
         for (unsigned i = 0; i < 2; ++i) {
             releaseImage(eyes[i]);
+            if (stereo && (updatedEyes & (1u << i)))
+                submittedViews[i] = views[i];
             auto& p = projections[i];
-            p.pose = views[i].pose;
-            p.fov = views[i].fov;
+            p.pose = submittedViews[i].pose;
+            p.fov = submittedViews[i].fov;
             p.subImage.swapchain = eyes[i].swapchain;
             p.subImage.imageRect.extent = {(int32_t)eyes[i].width, (int32_t)eyes[i].height};
         }
@@ -571,9 +594,9 @@ class XrBridge {
             commands->ResourceBarrier(1, &barrier);
         }
     }
-    void copyD3D11Eyes(bool stereo = true, bool ui = false) {
-        const std::array<Eye*, 3> targets{stereo ? &eyes[0] : nullptr, stereo ? &eyes[1] : nullptr,
-                                          ui ? &panel : nullptr};
+    void copyD3D11Eyes(unsigned mask = bothEyes, bool ui = false) {
+        const std::array<Eye*, 3> targets{(mask & 1) ? &eyes[0] : nullptr,
+                                          (mask & 2) ? &eyes[1] : nullptr, ui ? &panel : nullptr};
         for (auto* target : targets) {
             if (!target)
                 continue;

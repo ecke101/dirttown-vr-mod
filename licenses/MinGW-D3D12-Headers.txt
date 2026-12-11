@@ -1,0 +1,14 @@
+MinGW-w64 13.0.0 D3D12 API declarations
+
+The Linux build uses the generated d3d12.h and d3d12sdklayers.h headers
+from MinGW-w64 13.0.0. Their source IDL files carry the following notices.
+
+d3d12.idl: Copyright 2016 Józef Kucia for CodeWeavers
+d3d12sdklayers.idl: Copyright 2016-2019 Józef Kucia for CodeWeavers
+
+The source IDL files are licensed under the GNU Lesser General Public
+License, version 2.1 or later. They are provided without warranty.
+The source and license text are available at these addresses:
+
+https://github.com/mingw-w64/mingw-w64/tree/v13.0.0/mingw-w64-headers/include
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html

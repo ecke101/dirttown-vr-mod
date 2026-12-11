@@ -13,6 +13,29 @@ SDK_URL='https://github.com/KhronosGroup/OpenXR-SDK/releases/download/release-1.
 SDK_SHA='93c800cfe3269a19683fe6fef51236c16a164c641a6903eff84c6b2816afe556'
 HOOK_URL='https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.4'
 HOOK_SHA='172708123daa0c98d20d3a980b16a50be14af243dc95dee6f79c24193ad010e4'
+MINGW_HEADERS_URL='https://raw.githubusercontent.com/mingw-w64/mingw-w64/v13.0.0/mingw-w64-headers/include'
+
+def fetch_dependency(file, url, checksum):
+    if not file.exists():
+        temporary=file.with_suffix(file.suffix+'.download')
+        urllib.request.urlretrieve(url,temporary)
+        if hashlib.sha256(temporary.read_bytes()).hexdigest()!=checksum:
+            raise RuntimeError('Dependency hash mismatch: '+file.name)
+        temporary.replace(file)
+    if hashlib.sha256(file.read_bytes()).hexdigest()!=checksum:
+        raise RuntimeError('Dependency hash mismatch: '+file.name)
+
+def mingw_d3d12_headers():
+    # Older MinGW SDKs have D3D12 but lack the variable-rate shading declarations.
+    directory=LOCAL/'mingw-d3d12-13.0.0'
+    directory.mkdir(parents=True,exist_ok=True)
+    headers={
+        'd3d12.h':'40b1ffcd87511057a7d3a6da4720e483f9b7fdfa8f7702a2711bcc25547e7887',
+        'd3d12sdklayers.h':'b199767d16a2a2cb8716b883eb6f01782357ff4eaff78d106841828fda35333a',
+    }
+    for name,checksum in headers.items():
+        fetch_dependency(directory/name,f'{MINGW_HEADERS_URL}/{name}',checksum)
+    return directory
 
 def launcher_dependencies():
     folder=ROOT/'.local/launcher-deps';folder.mkdir(parents=True,exist_ok=True)
@@ -22,9 +45,7 @@ def launcher_dependencies():
         'miniz-3.1.2.zip':('https://codeload.github.com/richgel999/miniz/zip/refs/tags/3.1.2','e7a0334927a069dc5aeb69616d371542a4376e1569290d7102b88c6f3992d6cb'),
     }
     for name,(url,checksum) in sources.items():
-        file=folder/name
-        if not file.exists():urllib.request.urlretrieve(url,file)
-        if hashlib.sha256(file.read_bytes()).hexdigest()!=checksum:raise RuntimeError('Dependency hash mismatch: '+name)
+        fetch_dependency(folder/name,url,checksum)
     with zipfile.ZipFile(folder/'miniz-3.1.2.zip') as archive:archive.extractall(folder)
     return folder
 
@@ -68,7 +89,9 @@ def main():
     build=ROOT/'build'
     command=['cmake','-S',str(ROOT),'-B',str(build),'-DCMAKE_BUILD_TYPE=Release',
              '-DOPENXR_INCLUDE='+str(sdk/'include'),'-DMINHOOK_DIR='+str(hook),'-DLAUNCHER_DEPS='+str(launcher_deps)]
-    if os.name!='nt':command+=['-DCMAKE_TOOLCHAIN_FILE='+str(ROOT/'tools/mingw.cmake'),'-G','Ninja']
+    if os.name!='nt':
+        command+=['-DCMAKE_TOOLCHAIN_FILE='+str(ROOT/'tools/mingw.cmake'),'-G','Ninja',
+                  '-DMINGW_D3D12_INCLUDE='+str(mingw_d3d12_headers())]
     elif args.generator:command+=['-G',args.generator]
     if os.name=='nt':command+=['-A','x64'] if not args.generator or 'Visual Studio' in args.generator else []
     subprocess.run(command,check=True)

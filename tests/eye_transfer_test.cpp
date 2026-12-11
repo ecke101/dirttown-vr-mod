@@ -1,4 +1,5 @@
 #include "game_gpu.hpp"
+#include "foveation.hpp"
 #include <io.h>
 
 using namespace dtvr;
@@ -90,7 +91,7 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
         EyeTransfer transfer;
         transfer.setup(queue.Get(), xr);
         transfer.setAntialiasing(antialiasing);
-        const float colours[2][4] = {{.5f, 0, 0, 1}, {0, 0, .25f, 1}};
+        float colours[2][4] = {{.5f, 0, 0, 1}, {0, 0, .25f, 1}};
         for (unsigned i = 0; i < 2; ++i) {
             commands->ClearRenderTargetView(handle, colours[i], 0, nullptr);
             transfer.capture(i, commands.Get(), source.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -106,6 +107,30 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
         transfer.submit(xr);
         if (xr.useD3D11)
             xr.copyD3D11Eyes();
+        // Keep the right eye's previous output while rendering a resized left eye.
+        check_hr(allocator->Reset(), "Reset test allocator for scaled rendering");
+        check_hr(commands->Reset(allocator.Get(), nullptr), "Reset test commands for scaled rendering");
+        auto scaled = texture(36, 30, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        device->CreateRenderTargetView(scaled.Get(), nullptr, handle);
+        colours[0][0] = .25f;
+        colours[0][1] = .125f;
+        commands->ClearRenderTargetView(handle, colours[0], 0, nullptr);
+        Foveation foveation;
+        const bool vrs = foveation.setup(device.Get(), queue.Get(), 48, 40);
+        if (vrs && !foveation.prepare(0, commands.Get(), commands.Get(), 36, 30, {.5f, .5f}))
+            throw std::runtime_error("VRS tier 2 device failed to prepare a shading rate image");
+        transfer.setRenderExtent(36, 30);
+        transfer.capture(0, commands.Get(), scaled.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if (antialiasing)
+            transfer.captureDepth(0, commands.Get(), scaled.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        check_hr(commands->Close(), "Close scaled rendering commands");
+        queue->ExecuteCommandLists(1, lists);
+        if (vrs)
+            foveation.afterSubmit(commands.Get(), true);
+        transfer.submit(xr, true, nullptr, {}, false, {}, 1);
+        if (xr.useD3D11)
+            xr.copyD3D11Eyes(1);
+        std::printf("VRS image upload: %s\n", vrs ? "passed" : "tier 2 unavailable");
         ComPtr<ID3D12Fence> fence;
         check_hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
                  "Create readback fence");
@@ -221,7 +246,8 @@ int main(int argc, char**) {
     std::freopen("eye-transfer-test.log", "w", stdout);
     _dup2(_fileno(stdout), _fileno(stderr));
     setvbuf(stdout, nullptr, _IONBF, 0);
-    const bool d3d11 = argc > 1;
+    const auto* graphics = std::getenv("DIRTTOWN_VR_GRAPHICS");
+    const bool d3d11 = argc > 1 || (graphics && std::strcmp(graphics, "d3d11") == 0);
     if (testEyeTransfer(d3d11, false))
         return 1;
     return testEyeTransfer(d3d11, true);

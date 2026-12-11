@@ -19,6 +19,7 @@ class WindowsApp {
     GuiModel model;
     HWND window = nullptr, game = nullptr, runtime = nullptr, scale = nullptr, graphics = nullptr,
          controllers = nullptr, taa = nullptr, status = nullptr, resolution = nullptr;
+    HWND alternateEyes = nullptr, dynamicResolution = nullptr, foveation = nullptr;
     HFONT font = nullptr, titleFont = nullptr, launchFont = nullptr;
     HBRUSH background = CreateSolidBrush(RGB(247, 248, 246));
     HWND launch = nullptr, advancedToggle = nullptr, diagnosticsToggle = nullptr, updates = nullptr;
@@ -103,8 +104,8 @@ class WindowsApp {
         RECT client;
         GetClientRect(window, &client);
         const int errorHeight = failed ? 40 : 0;
-        const int content =
-            630 + errorHeight + (advancedOpen ? 128 : 0) + (diagnosticsOpen ? 128 : 0);
+        const int advancedHeight = advancedOpen ? 211 : 0;
+        const int content = 630 + errorHeight + advancedHeight + (diagnosticsOpen ? 128 : 0);
         SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
         info.nMax = px(content) - 1;
         info.nPage = client.bottom;
@@ -122,8 +123,8 @@ class WindowsApp {
             int y = item.y;
             if (item.y >= 316)
                 y += errorHeight;
-            if (item.section >= DiagnosticsToggle && advancedOpen)
-                y += 128;
+            if (item.section >= DiagnosticsToggle)
+                y += advancedHeight;
             if (item.section == Footer && diagnosticsOpen)
                 y += 128;
             MoveWindow(item.hwnd, px(item.x) + (item.right ? extra : 0), px(y) - scroll,
@@ -230,6 +231,11 @@ class WindowsApp {
         c.graphics = backend >= 0 && backend < 3 ? backends[backend] : "auto";
         c.controllers = SendMessageW(controllers, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.antialiasing = SendMessageW(taa, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        c.alternateEyes = SendMessageW(alternateEyes, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        c.dynamicResolution = SendMessageW(dynamicResolution, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        const char* modes[] = {"off", "fixed", "tracked"};
+        const auto mode = SendMessageW(foveation, CB_GETCURSEL, 0, 0);
+        c.foveation = mode >= 0 && mode < 3 ? modes[mode] : "off";
         return c;
     }
     void refresh() {
@@ -454,6 +460,23 @@ class WindowsApp {
             if (config.graphics == choices[i])
                 SendMessageW(graphics, CB_SETCURSEL, i, 0);
         }
+        add(L"STATIC", L"Foveated rendering", 0, 0, 28, 649, 152, 24, false, Advanced);
+        foveation = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 107,
+                        184, 643, 150, 150, false, Advanced);
+        const char* foveationIds[] = {"off", "fixed", "tracked"};
+        const wchar_t* foveationLabels[] = {L"Off", L"Fixed", L"Eye-tracked"};
+        for (unsigned i = 0; i < 3; ++i) {
+            SendMessageW(foveation, CB_ADDSTRING, 0, (LPARAM)foveationLabels[i]);
+            if (config.foveation == foveationIds[i])
+                SendMessageW(foveation, CB_SETCURSEL, i, 0);
+        }
+        alternateEyes = add(L"BUTTON", L"Alternate-eye rendering", BS_AUTOCHECKBOX | WS_TABSTOP,
+                            108, 28, 684, 247, 28, false, Advanced);
+        SendMessageW(alternateEyes, BM_SETCHECK, config.alternateEyes ? BST_CHECKED : BST_UNCHECKED, 0);
+        dynamicResolution = add(L"BUTTON", L"Dynamic resolution", BS_AUTOCHECKBOX | WS_TABSTOP,
+                                 109, 280, 684, 230, 28, false, Advanced);
+        SendMessageW(dynamicResolution, BM_SETCHECK,
+                     config.dynamicResolution ? BST_CHECKED : BST_UNCHECKED, 0);
         diagnosticsToggle = add(L"BUTTON", L">  Troubleshooting & controls", WS_TABSTOP, 209, 28,
                                 526, 684, 36, false, DiagnosticsToggle, true);
         actions.push_back(
@@ -494,7 +517,8 @@ class WindowsApp {
             }
             if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
                 IsWindowEnabled(launch) && !SendMessageW(scale, CB_GETDROPPEDSTATE, 0, 0) &&
-                !SendMessageW(graphics, CB_GETDROPPEDSTATE, 0, 0)) {
+                !SendMessageW(graphics, CB_GETDROPPEDSTATE, 0, 0) &&
+                !SendMessageW(foveation, CB_GETDROPPEDSTATE, 0, 0)) {
                 attempt([&] {
                     command(202);
                 });

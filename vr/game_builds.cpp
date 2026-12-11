@@ -214,6 +214,8 @@ void resolveSdl(const GameImage& image, GameBuild& build) {
         checkFunction(image, implementation, api.implementation, api.name);
         if (api.slot == SdlSlot::WaitAndAcquireGPUSwapchainTexture)
             build.hooks.acquireWindow = implementation;
+        if (api.slot == SdlSlot::BeginGPURenderPass)
+            build.hooks.beginRenderPass = implementation;
         if (api.slot == SdlSlot::EndGPURenderPass)
             build.hooks.endRenderPass = implementation;
     }
@@ -240,54 +242,83 @@ void resolveSdl(const GameImage& image, GameBuild& build) {
 // Call operands are offsets within the corresponding fingerprinted functions.
 struct GameProfile {
     GameEdition edition;
-    CodeSignature render, resize, targets, view;
+    CodeSignature render, resize, targets, view, submit;
     CodeSignature analog, onFoot, walkerLookup, findLoader, findDozer, selectTool;
-    CodeSignature play1, play2, playUi, syncUiScale;
+    CodeSignature play1, play2, playUi, syncUiScale, taskWidget;
+    CodeSignature bindingDefaults;
     uint32_t firstRenderCall, secondRenderCall, projectionCall, viewCall;
     uint32_t newFrameCall, finalizeCall, taskCall, taskVisibility, pauseVisibility;
+    uint32_t bindingTableOperand, defaultRowsOperand;
     std::array<uint32_t, 4> bindingRows;
     GameLayout layout;
     TaskCardLayout taskCard;
+    bool analogHasBindingGroup = false;
 };
 
 constexpr GameProfile profiles[]{
     {GameEdition::demo,
-     demoRenderCode, demoResizeCode, demoTargetsCode, {},
+     demoRenderCode, demoResizeCode, demoTargetsCode, {}, submitCode,
      demoAnalogCode, demoOnFootCode, {}, demoFindLoaderCode, demoFindDozerCode, demoSelectToolCode,
-     demoPlay1Code, demoPlay2Code, demoPlayUiCode, syncUiScaleCode,
+     demoPlay1Code, demoPlay2Code, demoPlayUiCode, syncUiScaleCode, {},
+     {},
      0x152, 0x2e7, 0x1e9, 0,
      0x4d94, 0x5612, 0, 0x5be, 0x5ba,
+     0xc4, 0,
      {0x380, 0x3b8, 0x968, 0x9a0},
-     {demoViewSize, 0x100, 0x9f0, 0x108, 0xeaa0, 0xe8c0, 0xc618, 0xc620, 0xc748},
+     {demoViewSize, 0x100, 0x9f0, 0x108, 0xeaa0, 0xe8c0, 0xc618, 0xc620, 0xc748, 0x948},
      {}},
     {GameEdition::full, // 27140130
-     fullRenderCode, fullResizeCode, fullTargetsCode, fullViewCode,
+     fullRenderCode, fullResizeCode, fullTargetsCode, fullViewCode, submitCode,
      fullAnalogCode, fullOnFootCode, fullWalkerLookupCode, fullFindLoaderCode, fullFindDozerCode,
      fullSelectToolCode,
-     fullPlay1Code, fullPlay2Code, fullPlayUiCode, syncUiScaleCode,
+     fullPlay1Code, fullPlay2Code, fullPlayUiCode, syncUiScaleCode, fullTaskWidgetCode,
+     {},
      0x258, 0x153, 0x7b5, 0x3faa,
      0x7ca6, 0x874b, 0x11c44, 0x9ff, 0x9fa,
+     0x126, 0,
      {0x480, 0x4c8, 0xe58, 0xea0},
-     {fullViewSize, 0x138, 0xb40, 0x140, 0x1506c, 0x14c60, 0x11808, 0x11810, 0x119a8},
-     {0x1b0cf, 0xd90, 0x5d38, 0x5c68, 0x15b68, 0x15b48, 0x15dd8, 0x11560}},
+     {fullViewSize, 0x138, 0xb40, 0x140, 0x1506c, 0x14c60, 0x11808, 0x11810, 0x119a8, 0xa68},
+     {0x1b0cf, 0xd90, 0x5d38, 0x5c68, 0x15b68, 0x15b48, 0x23d0, 0x15dd8, 0x11560, 0x2328}},
     {GameEdition::full, // 27184849
      build27184849RenderCode, fullResizeCode, build27184849TargetsCode, build27184849ViewCode,
+     submitCode,
      build27184849AnalogCode, build27184849OnFootCode, build27184849WalkerLookupCode,
      build27184849FindLoaderCode, build27184849FindDozerCode, build27184849SelectToolCode,
      build27184849Play1Code, build27184849Play2Code, build27184849PlayUiCode,
-     build27184849SyncUiScaleCode,
+     build27184849SyncUiScaleCode, fullTaskWidgetCode,
+     {},
      0x258, 0x293, 0x7ce, 0x4008,
      0x7f0b, 0x97ab, 0x110b9, 0xa4e, 0xa49,
+     0x126, 0,
      {0x600, 0x660, 0x1380, 0x13e0},
-     {fullViewSize, 0x138, 0xb88, 0x140, 0x152ec, 0x14ee0, 0x119e0, 0x119e8, 0x11bb0},
-     {0x1ac5f, 0xda0, 0x5d98, 0x5cc8, 0x15f08, 0x15ee8, 0x16360, 0x1173c}},
+     {fullViewSize, 0x138, 0xb88, 0x140, 0x152ec, 0x14ee0, 0x119e0, 0x119e8, 0x11bb0, 0xa68},
+     {0x1ac5f, 0xda0, 0x5d98, 0x5cc8, 0x15f08, 0x15ee8, 0x23d0, 0x16360, 0x1173c, 0x2328}},
+    {GameEdition::full, // 27290801
+     build27290801RenderCode, fullResizeCode, build27290801TargetsCode, build27290801ViewCode,
+     build27290801SubmitCode,
+     build27290801AnalogCode, build27290801OnFootCode, build27290801WalkerLookupCode,
+     build27290801FindLoaderCode, build27290801FindDozerCode, build27290801SelectToolCode,
+     build27290801Play1Code, build27290801Play2Code, build27290801PlayUiCode,
+     build27290801SyncUiScaleCode, build27290801TaskWidgetCode,
+     build27290801BindingDefaultsCode,
+     0x2e1, 0x153, 0x74a, 0x3b09,
+     0x8b80, 0xd727, 0x11652, 0xa6b, 0xa65,
+     0xc1, 0xf9,
+     {0x680, 0x6e8, 0x1450, 0x14b8},
+     {fullViewSize, 0x138, 0xb88, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e80, 0xa58},
+     {0x1b23f, 0xd00, 0x5f28, 0x5e58, 0x16788, 0x16768, 0x24c0, 0x16be0, 0x119e0, 0x23c8},
+     true},
 };
 
 void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& profile) {
     // Following the analog routine's table reference confirms the channels
     // consumed by the controller hook even if data and code moved separately.
-    const auto table =
-        image.relative(analog + (profile.edition == GameEdition::full ? 0x126 : 0xc4));
+    auto table = image.relative(analog + profile.bindingTableOperand);
+    if (profile.bindingDefaults.size) {
+        // The game now copies the default rows into a vector on first use.
+        checkFunction(image, table, profile.bindingDefaults, "default input binding initializer");
+        table = image.relative(table + profile.defaultRowsOperand) + 8;
+    }
     constexpr std::array<std::string_view, 4> names{"loader.lift", "loader.curl",
                                                     "dozer.blade_angle", "dozer.blade_pitch"};
     for (size_t i = 0; i < names.size(); ++i) {
@@ -310,12 +341,13 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     build.edition = profile.edition;
     build.layout = profile.layout;
     build.taskCard = profile.taskCard;
+    build.analogHasBindingGroup = profile.analogHasBindingGroup;
     auto& hooks = build.hooks;
     hooks.render = renderer;
     hooks.vertex = findFunction(image, vertexCode, "vertex uniforms");
     hooks.fragment = findFunction(image, fragmentCode, "fragment uniforms");
     hooks.projection = findFunction(image, projectionCode, "camera projection");
-    hooks.submit = findFunction(image, submitCode, "D3D12 submission");
+    hooks.submit = findFunction(image, profile.submit, "D3D12 submission");
     hooks.resize = findFunction(image, profile.resize, "render resize");
     hooks.analog = findFunction(image, profile.analog, "analog input");
     hooks.drawUi = findFunction(image, drawUiCode, "ImGui GPU draw");
@@ -343,7 +375,7 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     build.taskVisibilityOffset = profile.taskVisibility;
     build.pauseVisibilityOffset = profile.pauseVisibility;
     if (full) {
-        build.taskWidget = findFunction(image, fullTaskWidgetCode, "gameplay task widget");
+        build.taskWidget = findFunction(image, profile.taskWidget, "gameplay task widget");
         checkTarget(image, playUi + profile.taskCall, build.taskWidget, "gameplay task widget");
     }
     const auto syncUiScale = findFunction(image, profile.syncUiScale, "UI scale update");

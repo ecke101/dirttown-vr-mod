@@ -19,7 +19,11 @@ struct PanelLayout {
     UiCrop crop;
 };
 
-inline constexpr float panelDistance = 1.65f;
+struct PanelSettings {
+    float distance = 1.65f;
+    float scale = 1.f;
+};
+
 inline constexpr float panelInset = .008f;
 
 inline float headsetUiScale(int width, int height, float nativeScale) {
@@ -28,21 +32,22 @@ inline float headsetUiScale(int width, int height, float nativeScale) {
     return std::max(nativeScale, minimum);
 }
 
-inline XrPosef menuPanelPose(const XrPosef& head) {
+inline XrPosef menuPanelPose(const XrPosef& head, float distance = PanelSettings{}.distance) {
     const auto forward = rotate(head.orientation, {0, 0, -1});
     const float yaw = std::atan2(-forward.x, -forward.z);
     const XrQuaternionf orientation{0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
-    const auto offset = rotate(orientation, {0, -.07f, -panelDistance});
+    const auto offset = rotate(orientation, {0, -.07f, -distance});
     return {orientation,
             {head.position.x + offset.x, head.position.y + offset.y, head.position.z + offset.z}};
 }
 
 inline PanelLayout panelLayout(const XrPosef& pose, const Eye& target, unsigned width,
-                               unsigned height, bool desktop, std::optional<UiCrop> task = {}) {
+                               unsigned height, bool desktop, std::optional<UiCrop> task = {},
+                               float scale = PanelSettings{}.scale) {
     const auto crop = task.value_or(UiCrop{});
     const float aspect = width * crop.width / (height * crop.height);
     const float maxWidth = task ? 1.30f : desktop ? 2.15f : 2.0f;
-    const float panelWidth = std::min(maxWidth, 1.30f * aspect);
+    const float panelWidth = std::min(maxWidth, 1.30f * aspect) * scale;
     const float pixelsWide = std::min<float>(target.width, target.height * aspect);
     return {pose,
             {panelWidth, panelWidth / aspect},

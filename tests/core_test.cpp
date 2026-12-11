@@ -1,6 +1,7 @@
 #include "game_math.hpp"
 #include "controller_mapping.hpp"
 #include "eye_distance.hpp"
+#include "foveation.hpp"
 #include "headset_hud.hpp"
 #include "headset_ui.hpp"
 #include "game_ui.hpp"
@@ -12,6 +13,74 @@ void require(bool condition, const char* message) {
     if (!condition)
         throw std::runtime_error(message);
 }
+std::array<XrCompositionLayerProjectionView, 2> submittedProjections;
+XrResult XRAPI_CALL captureProjection(XrSession, const XrFrameEndInfo* end) {
+    if (end->layerCount != 1 || end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION)
+        return XR_ERROR_LAYER_INVALID;
+    const auto* layer = reinterpret_cast<const XrCompositionLayerProjection*>(end->layers[0]);
+    if (layer->viewCount != 2)
+        return XR_ERROR_LAYER_INVALID;
+    std::copy_n(layer->views, 2, submittedProjections.begin());
+    return XR_SUCCESS;
+}
+
+void verifyRenderPerformance() {
+    using namespace dtvr;
+    EyeSchedule schedule;
+    require(schedule.select(true) == bothEyes, "Alternate eyes must start with a stereo pair");
+    schedule.submitted(bothEyes);
+    require(schedule.select(true) == 1 && schedule.select(false) == bothEyes,
+            "The default mode must keep rendering both eyes");
+    schedule.submitted(1);
+    require(schedule.select(true) == 2 && schedule.sample(0) == 2 && schedule.sample(1) == 1,
+            "The unrendered eye must keep its temporal sample number");
+    schedule.submitted(2);
+    schedule.invalidate();
+    require(schedule.select(true) == bothEyes, "Tracking and resize must refresh both eyes");
+
+    XrBridge xr;
+    xr.xrEndFrame = captureProjection;
+    xr.views[0].fov.angleLeft = -.8f;
+    xr.views[1].fov.angleLeft = -.7f;
+    xr.views[1].pose.position.x = .035f;
+    xr.frameBegun = true;
+    xr.endFrame(true);
+    xr.views[0].fov.angleLeft = -.82f;
+    xr.views[1].fov.angleLeft = -.72f;
+    xr.views[1].pose.position.x = .041f;
+    xr.frameBegun = true;
+    xr.endFrame(true, nullptr, 1);
+    require(submittedProjections[0].fov.angleLeft == -.82f &&
+                submittedProjections[1].fov.angleLeft == -.7f &&
+                submittedProjections[1].pose.position.x == .035f,
+            "Reused eye images must keep their original OpenXR pose and field of view");
+
+    DynamicResolution resolution;
+    for (unsigned i = 0; i < 50; ++i)
+        resolution.observe(20, 10, 0);
+    require(resolution.percent() == 100, "A single late interval caused resolution to drop");
+    for (unsigned i = 0; i < 2000; ++i)
+        resolution.observe(20, 10, 0);
+    require(resolution.percent() == 65 && resolution.extent(2000) == 1300,
+            "Dynamic resolution did not respect its minimum render extent");
+    for (unsigned i = 0; i < 2500; ++i)
+        resolution.observe(10, 10, 0);
+    require(resolution.percent() == 65, "Dynamic resolution increased without wait headroom");
+    for (unsigned i = 0; i < 2500; ++i)
+        resolution.observe(10, 10, 5);
+    require(resolution.percent() > 65 && resolution.percent() <= 100,
+            "Dynamic resolution did not recover under sustained headroom");
+    require(foveatedRate(0, 0) == 0 && foveatedRate(.29f, 0) == 4 &&
+                foveatedRate(0, .29f) == 1 && foveatedRate(.4f, .4f) == 5,
+            "Incorrect foveated shading rate bands");
+    XrView eye{XR_TYPE_VIEW};
+    eye.pose.orientation.w = 1.f;
+    eye.fov = {-.8f, .8f, .8f, -.8f};
+    const auto center = foveationCenter(eye, {});
+    const XrQuaternionf right{0, -.2f, 0, std::sqrt(.96f)};
+    require(std::abs(center.x - .5f) < 1e-5f && foveationCenter(eye, right).x > center.x,
+            "Eye gaze did not shift shading in the rendered eye's coordinates");
+}
 void verifyHeadsetUi() {
     using namespace dtvr;
     const XrPosef head{{0, 0, 0, 1}, {0, 1.65f, 0}};
@@ -21,6 +90,12 @@ void verifyHeadsetUi() {
     const auto panel = panelLayout(menuPanelPose(head), target, 3840, 2160, true);
     require(panel.pixels.width == 2560 && panel.pixels.height == 1440,
             "The menu panel changed the window aspect ratio");
+    const auto larger = panelLayout(menuPanelPose(head, 2.5f), target, 3840, 2160, true, {}, 1.5f);
+    require(larger.pose.position.z == -2.5f && larger.size.width == panel.size.width * 1.5f &&
+                std::abs(larger.size.height - panel.size.height * 1.5f) < 1e-5f &&
+                larger.pixels.width == panel.pixels.width &&
+                larger.pixels.height == panel.pixels.height,
+            "Panel preferences did not preserve the aspect ratio and pixel extent");
     XrPosef pointer = head;
     pointer.position.y = panel.pose.position.y;
     auto hit = hitPanel(pointer, panel);
@@ -295,11 +370,12 @@ int main() {
         dtvr::verifyCameraMath();
         dtvr::verifyControllerMapping();
         verifyTrackingOrigin();
+        verifyRenderPerformance();
         verifyEyeDistance();
         verifyHeadsetUi();
         verifyToolBelt();
         std::puts(
-            "PASS: eye projection/culling, tracking origin recovery, eye-distance controls/HUD, view routing and controller mapping");
+            "PASS: eye projection, alternate-eye submission, dynamic resolution, foveation, tracking, UI and controller mapping");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL: %s\n", e.what());

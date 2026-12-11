@@ -85,8 +85,6 @@ class TemporalFilter {
   public:
     void setup(ID3D12Device* d, uint32_t w, uint32_t h, const char* shader, size_t length) {
         device = d;
-        width = w;
-        height = h;
         std::array<D3D12_DESCRIPTOR_RANGE, 4> ranges{};
         std::array<D3D12_ROOT_PARAMETER, 5> parameters{};
         for (unsigned i = 0; i < 4; ++i) {
@@ -164,9 +162,20 @@ class TemporalFilter {
         srvStride =
             device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         rtvStride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        for (unsigned eye = 0; eye < 2; ++eye)
+        resize(w, h);
+    }
+    void resize(uint32_t w, uint32_t h) {
+        if (width == w && height == h)
+            return;
+        width = w;
+        height = h;
+        eyes = {};
+    }
+    void prepareHistory(unsigned eye) {
+        if (!eyes[eye].images[0].colour) {
+            std::array<History, 2> images;
             for (unsigned j = 0; j < 2; ++j) {
-                auto& image = eyes[eye].images[j];
+                auto& image = images[j];
                 image.colour = makeImage(DXGI_FORMAT_R16G16B16A16_FLOAT, true);
                 image.depth = makeImage(DXGI_FORMAT_R32_FLOAT, true);
                 createTextureView(device.Get(), image.colour.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -177,8 +186,8 @@ class TemporalFilter {
                 device->CreateRenderTargetView(image.depth.Get(), nullptr,
                                                rtv(eye * 4 + j * 2 + 1));
             }
-        std::printf("Temporal antialiasing: %ux%u per eye; independent colour/depth histories\n", w,
-                    h);
+            eyes[eye].images = std::move(images);
+        }
     }
     void setEnabled(bool value) {
         if (value != enabled) {
@@ -234,6 +243,7 @@ class TemporalFilter {
         createTextureView(device.Get(), source, eyeColourFormat(source), srvCpu(index * 6));
         if (!eye.normalDepth)
             throw std::runtime_error("Temporal resolve needs normal/depth capture");
+        prepareHistory(index);
         const auto& current = eye.current;
         const auto& previous = eye.previous;
         float delta[3];

@@ -54,7 +54,10 @@ Json Config::json() const {
             {"graphics", graphics},
             {"scale", scale},
             {"controllers", controllers},
-            {"antialiasing", antialiasing}};
+            {"antialiasing", antialiasing},
+            {"alternate_eyes", alternateEyes},
+            {"dynamic_resolution", dynamicResolution},
+            {"foveation", foveation}};
 }
 std::string Config::scaleArgument() const {
     // GTK sets the numeric locale. Worker arguments and the injected DLL's
@@ -70,6 +73,9 @@ Config Config::fromJson(const Json& j) {
     c.scale = j.value("scale", c.scale);
     c.controllers = j.value("controllers", c.controllers);
     c.antialiasing = j.value("antialiasing", c.antialiasing);
+    c.alternateEyes = j.value("alternate_eyes", c.alternateEyes);
+    c.dynamicResolution = j.value("dynamic_resolution", c.dynamicResolution);
+    c.foveation = j.value("foveation", c.foveation);
     c.validate();
     return c;
 }
@@ -93,6 +99,8 @@ void Config::validate() const {
         throw std::runtime_error("Resolution must be between 25% and 150%");
     if (graphics != "auto" && graphics != "d3d12" && graphics != "d3d11")
         throw std::runtime_error("Graphics must be auto, d3d12 or d3d11");
+    if (foveation != "off" && foveation != "fixed" && foveation != "tracked")
+        throw std::runtime_error("Foveation must be off, fixed or tracked");
 }
 std::vector<fs::path> steamRoots() {
     std::vector<fs::path> roots;
@@ -312,6 +320,9 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
     p.vars["DIRTTOWN_VR_RESOLUTION_SCALE"] = config.scaleArgument();
     p.vars["DIRTTOWN_VR_CONTROLLERS"] = config.controllers ? "1" : "0";
     p.vars["DIRTTOWN_VR_TAA"] = config.antialiasing ? "1" : "0";
+    p.vars["DIRTTOWN_VR_ALTERNATE_EYES"] = config.alternateEyes ? "1" : "0";
+    p.vars["DIRTTOWN_VR_DYNAMIC_RESOLUTION"] = config.dynamicResolution ? "1" : "0";
+    p.vars["DIRTTOWN_VR_FOVEATION"] = config.foveation;
     p.vars["DIRTTOWN_VR_GRAPHICS"] = config.graphics;
     p.vars["SteamAppId"] = p.vars["SteamGameId"] = game ? dtvr::steamAppId(*edition) : "0";
     if (diagnostic || hookTest)
