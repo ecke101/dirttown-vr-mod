@@ -143,7 +143,8 @@ Build and test
 Python is needed only to build and test the source. Install Python 3.10+
 and CMake. Windows builds use Visual Studio C++ tools. Linux builds also
 need GCC, Ninja, GTK 3 development headers and x86-64 MinGW-w64 11+ with POSIX
-thread support::
+thread support. The builder supplies pinned MinGW D3D12 headers for variable-rate
+shading::
 
     python tools/build_vr.py
     python -m unittest discover -s tests -v
