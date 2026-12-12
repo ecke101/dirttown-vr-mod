@@ -16,7 +16,8 @@ inline Matrix headsetHudProjection(const XrView& eye, const XrPosef& head) {
 }
 
 inline std::vector<uint32_t> headsetNoticeImage(std::optional<float> distance,
-                                                std::optional<ToolBeltView> tools = {}) {
+                                                std::optional<ToolBeltView> tools = {},
+                                                std::optional<bool> horizon = {}) {
     struct Bitmap {
         HDC dc = CreateCompatibleDC(nullptr);
         HBITMAP image = nullptr;
@@ -73,6 +74,10 @@ inline std::vector<uint32_t> headsetNoticeImage(std::optional<float> distance,
             text(slots[i].label ? slots[i].label : slots[i].name, tools->full ? 11 : 14,
                  FW_SEMIBOLD, rowTop + 11, rowBottom - rowTop - 11, left + 4, left + cellWidth - 4);
         }
+    } else if (horizon) {
+        text(L"Horizon lock", 21, FW_NORMAL, 12, 28);
+        text(*horizon ? L"On" : L"Off", 46, FW_BOLD, 37, 58);
+        text(L"F8  toggle", 17, FW_NORMAL, 105, 24);
     } else if (distance) {
         const int hundredths = (int)std::lround(*distance * 100);
         wchar_t value[32];
@@ -103,7 +108,7 @@ inline std::vector<uint32_t> headsetNoticeImage(std::optional<float> distance,
             const bool cell = row && (x - rowStart) % cellWidth >= 2 &&
                               (x - rowStart) % cellWidth < (unsigned)cellWidth - 2;
             const bool highlight = cell && slot == selected;
-            const bool accent = !tools && distance && y >= 37 && y < 95;
+            const bool accent = !tools && (distance || horizon) && y >= 37 && y < 95;
             const auto ink = [glyph](unsigned background, unsigned foreground) {
                 return (unsigned)((1 - glyph) * background + glyph * foreground);
             };
@@ -140,6 +145,7 @@ class HeadsetHud {
     void* mapped = nullptr;
     bool noticeChanged = false, uploaded = false;
     std::optional<float> distance;
+    std::optional<bool> horizon;
     std::optional<ToolBeltView> paintedBelt;
     ULONGLONG visibleUntil = 0;
 
@@ -217,6 +223,13 @@ float4 ps(Vertex v):SV_Target {
     }
     void show(std::optional<float> value) {
         distance = value;
+        horizon.reset();
+        noticeChanged = true;
+        visibleUntil = GetTickCount64() + 4000;
+    }
+    void showHorizonLock(bool on) {
+        distance.reset();
+        horizon = on;
         noticeChanged = true;
         visibleUntil = GetTickCount64() + 4000;
     }
@@ -228,7 +241,7 @@ float4 ps(Vertex v):SV_Target {
         }
         if (tools == paintedBelt && (tools || !noticeChanged))
             return;
-        const auto pixels = headsetNoticeImage(distance, tools);
+        const auto pixels = headsetNoticeImage(distance, tools, horizon);
         std::memcpy(mapped, pixels.data(), pixels.size() * sizeof(uint32_t));
         if (uploaded) {
             auto barrier = transition(texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -262,7 +275,7 @@ float4 ps(Vertex v):SV_Target {
         } constants{headsetHudProjection(eye, head),
                     paintedBelt ? std::array<float, 4>{1.f, -.31f, 1.04f, .276f}
                                 : std::array<float, 4>{std::min(1.f, (visibleUntil - now) / 400.f),
-                                                       distance ? -.32f : 0.f, .64f, .17f}};
+                                                       distance || horizon ? -.32f : 0.f, .64f, .17f}};
         static_assert(sizeof(constants) == 80);
         commands->SetPipelineState(pipeline.Get());
         commands->SetGraphicsRootDescriptorTable(0, image);

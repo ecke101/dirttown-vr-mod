@@ -62,6 +62,9 @@ class NativeLauncherTests(unittest.TestCase):
         self.assertTrue(settings['alternate_eyes'])
         self.assertTrue(settings['dynamic_resolution'])
         self.assertEqual(settings['foveation'], 'tracked')
+        self.assertFalse(settings['horizon_lock'])
+        self.assertTrue(self.call('prepare', '--horizon-lock')['settings']['horizon_lock'])
+        self.assertFalse(self.call('prepare', '--no-horizon-lock')['settings']['horizon_lock'])
         invalid = self.call('prepare', '--foveation', 'invalid', success=False)
         self.assertIn('Foveation must be off, fixed or tracked', invalid['error'])
 

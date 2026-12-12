@@ -27,13 +27,14 @@ needed.
 5. Put on your headset and select a site in the main menu. Menus and in-game
    dialogs appear automatically in VR. Check your tasks on demand.
 
-The launcher remembers your preferences.
+The launcher remembers your preferences. If the view tilting with the vehicle
+makes you uncomfortable, tick **Lock horizon** to keep the horizon level.
 
 Key controls
 ------------
 
-* **F9**: recenter. **F10**: toggle VR. **F11**: toggle antialiasing
-  (off by default).
+* **F8**: toggle horizon lock. **F9**: recenter. **F10**: toggle VR.
+  **F11**: toggle antialiasing (off by default).
 * **Left stick**: move, drive and steer. **Right stick**: look while walking;
   control the blade or bucket in a dozer or loader.
 * **Y / left secondary**: enter or exit. **X / left primary**: interact.

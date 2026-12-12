@@ -20,6 +20,20 @@ inline XrQuaternionf gameOrientation(float yaw, float pitch) {
     return product({0, -std::sin(yaw / 2), 0, std::cos(yaw / 2)},
                    {std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)});
 }
+// Keep only the rotation about the vertical axis. Horizon lock uses this for the
+// recenter anchor so a tilted head at recenter time cannot tilt the world.
+inline XrQuaternionf levelHeading(XrQuaternionf q) {
+    auto direction = rotate(q, {0, 0, -1});
+    if (direction.x * direction.x + direction.z * direction.z < 1e-4f) {
+        // Looking almost straight up or down: the head's up vector gives the heading.
+        const auto up = rotate(q, {0, 1, 0});
+        direction = direction.y < 0 ? up : XrVector3f{-up.x, -up.y, -up.z};
+    }
+    if (direction.x * direction.x + direction.z * direction.z < 1e-12f)
+        return {0, 0, 0, 1};
+    const float yaw = std::atan2(-direction.x, -direction.z);
+    return {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+}
 inline XrPosef scaledEyePose(const XrPosef& eye, const XrPosef& head, float distance) {
     if (distance == 1.f)
         return eye;

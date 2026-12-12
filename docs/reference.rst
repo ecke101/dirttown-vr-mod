@@ -41,10 +41,27 @@ Rendering options
 These settings are under **Advanced setup** and take effect on launch.
 Dynamic resolution and foveated rendering are off by default.
 
+Comfort
+-------
+
+By default the view follows the game camera, so it pitches with the cab when
+a vehicle climbs or descends a slope. **Lock horizon** (under **Display &
+controls**) keeps the horizon level with the real world instead. The view
+still turns with the vehicle and the game camera's heading. Looking up or down
+with the mouse, the VR right stick or a gamepad's right stick still tilts the
+view, and the tilt stays where you leave it while the vehicle pitches. On foot
+the view follows the game camera's full look range. Recentering (F9) leaves
+your look angle alone and uses your head's heading only, so a tilted head at
+recenter time does not tilt the world. Mouse look is detected only
+while the game window has focus. The setting is off by default and takes
+effect on launch; press **F8** in game to switch it on or off. Use
+``--horizon-lock`` or ``--no-horizon-lock`` to override it for one launch.
+
 Controls
 --------
 
-* F9: recenter. F10: toggle VR. F11: toggle temporal antialiasing.
+* F8: toggle horizon lock for this session; a label in the headset shows On
+  or Off. F9: recenter. F10: toggle VR. F11: toggle temporal antialiasing.
   Antialiasing is off by default; enable it in the launcher or with F11.
   The headset also recenters after tracking recovery, runtime origin changes,
   loading a scene, entering/exiting a vehicle, and re-enabling VR.
@@ -112,6 +129,7 @@ From the extracted folder::
     dirttown-vr launch
     dirttown-vr --resolution-scale 0.5 --no-controllers launch
     dirttown-vr --alternate-eyes --dynamic-resolution --foveation fixed launch
+    dirttown-vr --horizon-lock launch
     dirttown-vr --runtime /path/to/runtime.json launch
     dirttown-vr hook-test --game "/path/to/Dirt Town"
     dirttown-vr probe

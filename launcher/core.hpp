@@ -16,7 +16,7 @@ struct Config {
     std::string game, proton, runtime, graphics = "auto";
     double scale = .75;
     bool controllers = true, antialiasing = false;
-    bool alternateEyes = false, dynamicResolution = false;
+    bool alternateEyes = false, dynamicResolution = false, horizonLock = false;
     std::string foveation = "off";
     Json json() const;
     std::string scaleArgument() const;
