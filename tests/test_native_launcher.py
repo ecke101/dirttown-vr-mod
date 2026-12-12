@@ -1,4 +1,5 @@
 """Exercise the shipped binary and cache without Python on its PATH."""
+import configparser
 import hashlib
 import json
 import os
@@ -42,6 +43,17 @@ class NativeLauncherTests(unittest.TestCase):
 
     def test_option_values_are_not_parsed_as_commands(self):
         self.assertEqual(self.call('prepare','--game','self-test')['settings']['game'],'self-test')
+
+    def test_dozer_stick_swap_is_opt_in(self):
+        (self.root / 'controls.example.ini').write_bytes((ROOT / 'controls.example.ini').read_bytes())
+        bundle(BINARY, self.app, self.root, self.bin)
+        controls = Path(self.call('prepare')['config']) / 'controls.ini'
+        settings = configparser.ConfigParser()
+        settings.read(controls, encoding='utf-8')
+        self.assertFalse(settings.getboolean('controls', 'dozer_blade_on_left'))
+        controls.write_text('[controls]\ndozer_blade_on_left=1\n', encoding='utf-8')
+        self.call('prepare')
+        self.assertEqual(controls.read_text(encoding='utf-8'), '[controls]\ndozer_blade_on_left=1\n')
 
     def test_antialiasing_defaults_off_and_preserves_opt_in(self):
         result=self.call('prepare')

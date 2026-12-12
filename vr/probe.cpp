@@ -41,7 +41,7 @@ struct ProbeRenderer {
         ComPtr<IDXGIFactory4> factory;
         check_hr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Create DXGI factory");
         ComPtr<IDXGIAdapter1> adapter;
-        const auto& requirements = xr.requirements;
+        const auto minimum = xr.minimumD3D12Level();
         if (xr.tryUnspecifiedAdapter) {
             // Prefer the discrete GPU on hybrid systems when OpenXR gives us no adapter ID.
             ComPtr<IDXGIFactory6> preferences;
@@ -59,20 +59,20 @@ struct ProbeRenderer {
                 DXGI_ADAPTER_DESC1 candidate{};
                 check_hr(adapter->GetDesc1(&candidate), "Read GPU description");
                 if (!(candidate.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
-                    SUCCEEDED(D3D12CreateDevice(adapter.Get(), requirements.minFeatureLevel,
-                                                __uuidof(ID3D12Device), nullptr)))
+                    SUCCEEDED(
+                        D3D12CreateDevice(adapter.Get(), minimum, __uuidof(ID3D12Device), nullptr)))
                     break;
             }
         } else {
-            check_hr(factory->EnumAdapterByLuid(requirements.adapterLuid, IID_PPV_ARGS(&adapter)),
-                     "Find headset GPU");
+            check_hr(
+                factory->EnumAdapterByLuid(xr.requirements.adapterLuid, IID_PPV_ARGS(&adapter)),
+                "Find headset GPU");
         }
         DXGI_ADAPTER_DESC1 desc{};
         adapter->GetDesc1(&desc);
         std::printf("D3D12 adapter: %ls\n", desc.Description);
-        check_hr(
-            D3D12CreateDevice(adapter.Get(), requirements.minFeatureLevel, IID_PPV_ARGS(&device)),
-            "Create D3D12 device");
+        check_hr(D3D12CreateDevice(adapter.Get(), minimum, IID_PPV_ARGS(&device)),
+                 "Create D3D12 device");
         D3D12_COMMAND_QUEUE_DESC q{};
         q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         check_hr(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Create D3D12 queue");

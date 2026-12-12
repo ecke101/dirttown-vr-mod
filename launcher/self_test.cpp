@@ -191,6 +191,19 @@ void selfTest() {
                     text(root / "user-config/openvr/openvrpaths.vrpath") &&
                 !selected.count("XR_RUNTIME_JSON"),
             "preserve Proton bridge/bootstrap");
+    data["runtime"]["name"] = "WiVRn";
+    writeFile(manifest, data.dump());
+    const bool xrizerInstalled = fs::is_regular_file("/opt/xrizer/openvrpaths.vrpath") &&
+                                 fs::is_regular_file("/opt/xrizer/bin/linux64/vrclient.so");
+    require(runtimeEnvironment(c, dirs, base).at("VR_PATHREG_OVERRIDE") ==
+                (xrizerInstalled ? "/opt/xrizer/openvrpaths.vrpath"
+                                 : selected.at("VR_PATHREG_OVERRIDE")),
+            "WiVRn bootstraps Proton through XRizer when available");
+    base["VR_OVERRIDE"] = "/custom/runtime";
+    require(runtimeEnvironment(c, dirs, base).at("VR_PATHREG_OVERRIDE") ==
+                selected.at("VR_PATHREG_OVERRIDE"),
+            "explicit OpenVR runtime takes precedence");
+    base.erase("VR_OVERRIDE");
     base["VR_PATHREG_OVERRIDE"] = "/custom/vrpath";
     require(runtimeEnvironment(c, dirs, base).at("VR_PATHREG_OVERRIDE") == "/custom/vrpath",
             "explicit bootstrap override");

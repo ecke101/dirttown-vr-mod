@@ -290,9 +290,21 @@ Environment runtimeEnvironment(const Config& config, const Paths& dirs, Environm
     const auto configured =
         vars.count("XDG_CONFIG_HOME") ? path(vars.at("XDG_CONFIG_HOME")) : fs::path{};
     const auto previous = text(configured.is_absolute() ? configured : homePath() / ".config");
-    const auto openvr = path(previous) / "openvr/openvrpaths.vrpath";
-    if (!vars.count("VR_PATHREG_OVERRIDE") && fs::is_regular_file(openvr))
-        vars["VR_PATHREG_OVERRIDE"] = text(openvr);
+    if (!vars.count("VR_PATHREG_OVERRIDE")) {
+        // Proton initializes OpenVR before wineopenxr. A saved SteamVR registry
+        // can prevent the bridge from loading even when native WiVRn works.
+        auto openvr = path(previous) / "openvr/openvrpaths.vrpath";
+        const fs::path xrizer = "/opt/xrizer";
+        const bool wivrn = (j["runtime"].contains("name") && j["runtime"]["name"] == "WiVRn") ||
+                           path(j["runtime"]["library_path"].get<std::string>()).filename() ==
+                               "libopenxr_wivrn.so";
+        if (wivrn && !vars.count("VR_OVERRIDE") &&
+            fs::is_regular_file(xrizer / "openvrpaths.vrpath") &&
+            fs::is_regular_file(xrizer / "bin/linux64/vrclient.so"))
+            openvr = xrizer / "openvrpaths.vrpath";
+        if (fs::is_regular_file(openvr))
+            vars["VR_PATHREG_OVERRIDE"] = text(openvr);
+    }
     vars["XDG_CONFIG_HOME"] = text(overlay);
     vars["XDG_CONFIG_DIRS"] =
         previous + ":" + (vars.count("XDG_CONFIG_DIRS") ? vars.at("XDG_CONFIG_DIRS") : "/etc/xdg");

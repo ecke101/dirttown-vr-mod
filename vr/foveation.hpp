@@ -1,7 +1,9 @@
 #pragma once
 #include "game_math.hpp"
 #include "headset_ui.hpp"
+#include <memory>
 #include <mutex>
+#include <vector>
 
 namespace dtvr {
 inline UiPoint foveationCenter(const XrView& view, const std::optional<XrQuaternionf>& gaze) {
@@ -22,7 +24,7 @@ inline UiPoint foveationCenter(const XrView& view, const std::optional<XrQuatern
     return {std::clamp(u, 0.f, 1.f), std::clamp(v, 0.f, 1.f)};
 }
 
-class Foveation {
+class FoveationResources {
     struct RateImage {
         ComPtr<ID3D12Resource> texture, upload;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -37,7 +39,6 @@ class Foveation {
     uint64_t submitted = 0;
     uint32_t tileSize = 0;
     bool failed = false;
-    std::mutex uploads;
 
   public:
     bool setup(ID3D12Device* device, ID3D12CommandQueue* gameQueue, uint32_t maximumWidth,
@@ -79,14 +80,14 @@ class Foveation {
         return true;
     }
 
-    bool uses(ID3D12CommandQueue* candidate) const {
-        return queue.Get() == candidate;
+    bool idle() const {
+        return !failed && !eyes[0].pendingCommand && !eyes[1].pendingCommand &&
+               fence->GetCompletedValue() >= submitted;
     }
 
     ID3D12Resource* prepare(unsigned index, void* command, ID3D12GraphicsCommandList* list,
                             uint32_t width, uint32_t height, UiPoint center) {
-        std::lock_guard<std::mutex> lock(uploads);
-        if (failed || !queue || !list)
+        if (failed || !queue || !command || !list)
             return nullptr;
         auto& eye = eyes[index];
         const auto dimensions = eye.footprint.Footprint;
@@ -98,8 +99,11 @@ class Foveation {
         center = {std::round(center.x * width / tileSize) * tileSize / width,
                   std::round(center.y * height / tileSize) * tileSize / height};
         if (eye.width == width && eye.height == height && eye.center.x == center.x &&
-            eye.center.y == center.y)
+            eye.center.y == center.y) {
+            // Even a cached texture is referenced by the new game command.
+            eye.pendingCommand = command;
             return eye.texture.Get();
+        }
         if (fence->GetCompletedValue() < eye.fenceValue)
             return nullptr;
         void* data = nullptr;
@@ -132,21 +136,60 @@ class Foveation {
     }
 
     void afterSubmit(void* command, bool ok) {
-        std::lock_guard<std::mutex> lock(uploads);
-        if (failed)
+        if (failed || !command ||
+            (eyes[0].pendingCommand != command && eyes[1].pendingCommand != command))
             return;
+        // A single fence covers both eyes, including uses of cached images.
+        // Keep the resources alive if we cannot establish completion.
+        if (!ok || FAILED(queue->Signal(fence.Get(), ++submitted))) {
+            failed = true;
+            return;
+        }
         for (auto& eye : eyes) {
             if (eye.pendingCommand != command)
                 continue;
-            // A failed submit leaves the GPU state unknown. Keep these
-            // allocations alive and disable the feature for this game session.
-            if (!ok || FAILED(queue->Signal(fence.Get(), ++submitted))) {
-                failed = true;
-                return;
-            }
             eye.pendingCommand = nullptr;
             eye.fenceValue = submitted;
         }
+    }
+};
+
+// Keep a stable submission callback across OpenXR sessions. Commands from
+// the previous session may still be recording or executing on its queue.
+class Foveation {
+    std::mutex mutex;
+    std::unique_ptr<FoveationResources> current;
+    std::vector<std::unique_ptr<FoveationResources>> retired;
+
+  public:
+    bool setup(ID3D12Device* device, ID3D12CommandQueue* queue, uint32_t width, uint32_t height) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (current && !current->idle())
+            retired.push_back(std::move(current));
+        current.reset();
+        auto resources = std::make_unique<FoveationResources>();
+        if (!resources->setup(device, queue, width, height))
+            return false;
+        current = std::move(resources);
+        return true;
+    }
+
+    ID3D12Resource* prepare(unsigned index, void* command, ID3D12GraphicsCommandList* list,
+                            uint32_t width, uint32_t height, UiPoint center) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return current ? current->prepare(index, command, list, width, height, center) : nullptr;
+    }
+
+    void afterSubmit(void* command, bool ok) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (current)
+            current->afterSubmit(command, ok);
+        retired.erase(std::remove_if(retired.begin(), retired.end(),
+                                     [&](const auto& resources) {
+                                         resources->afterSubmit(command, ok);
+                                         return resources->idle();
+                                     }),
+                      retired.end());
     }
 };
 } // namespace dtvr

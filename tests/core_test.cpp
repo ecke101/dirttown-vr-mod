@@ -1,11 +1,13 @@
 #include "game_math.hpp"
 #include "controller_mapping.hpp"
+#include "controller_settings.hpp"
 #include "eye_distance.hpp"
 #include "foveation.hpp"
 #include "headset_hud.hpp"
 #include "headset_ui.hpp"
 #include "game_ui.hpp"
 #include "horizon_lock.hpp"
+#include "look_input.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -25,6 +27,34 @@ XrResult XRAPI_CALL captureProjection(XrSession, const XrFrameEndInfo* end) {
     return XR_SUCCESS;
 }
 
+void verifyDefaultDozerSticks() {
+    using namespace dtvr;
+    wchar_t folder[MAX_PATH + 1]{}, file[MAX_PATH + 1]{};
+    const auto length = GetTempPathW(MAX_PATH + 1, folder);
+    require(length && length <= MAX_PATH && GetTempFileNameW(folder, L"dvr", 0, file),
+            "Cannot create temporary controls file");
+    const auto legacy = readControllerSettings(file);
+    DeleteFileW(file);
+    for (const auto& settings : {ControllerSettings{}, legacy}) {
+        require(!settings.dozerBladeOnLeft, "The dozer stick swap must be opt-in");
+        ControllerInput input{};
+        input.focused = input.seated = input.dozer = input.directDozerSticks = true;
+        input.hands[0] = {1, 1, 0, 0, true};
+        input.hands[1].active = true;
+        auto pad = mapControllers(input, settings);
+        require(vehicleAnalogControl(pad, 10, 1, 0) == 1 &&
+                    vehicleAnalogControl(pad, 11, 1, 0) == 1 &&
+                    pad.dozerBladeStick == std::array<float, 2>{},
+                "The left dozer stick must only drive and steer by default");
+        std::swap(input.hands[0], input.hands[1]);
+        pad = mapControllers(input, settings);
+        require(vehicleAnalogControl(pad, 4, 1, 0) == -1 &&
+                    vehicleAnalogControl(pad, 5, 1, 0) == -1 &&
+                    pad.dozerDriveStick == std::array<float, 2>{},
+                "The right dozer stick must only lift and roll the blade by default");
+    }
+}
+
 void verifyRenderPerformance() {
     using namespace dtvr;
     EyeSchedule schedule;
@@ -40,6 +70,12 @@ void verifyRenderPerformance() {
     require(schedule.select(true) == bothEyes, "Tracking and resize must refresh both eyes");
 
     XrBridge xr;
+    xr.requirements.minFeatureLevel = D3D_FEATURE_LEVEL_10_0;
+    require(xr.minimumD3D12Level() == D3D_FEATURE_LEVEL_11_0,
+            "D3D11 runtimes must not lower the D3D12 device minimum below 11_0");
+    xr.requirements.minFeatureLevel = D3D_FEATURE_LEVEL_12_0;
+    require(xr.minimumD3D12Level() == D3D_FEATURE_LEVEL_12_0,
+            "Higher OpenXR GPU requirements must be preserved");
     xr.xrEndFrame = captureProjection;
     xr.views[0].fov.angleLeft = -.8f;
     xr.views[1].fov.angleLeft = -.7f;
@@ -181,6 +217,114 @@ void verifyToolBelt() {
     require(nextTool({false, 0}, -1) == 4 && nextTool({false, 4}, 1) == 0,
             "The demo belt did not wrap between its first and last tools");
 }
+void verifyStereoFrameTracking() {
+    using namespace dtvr;
+    XrBridge xr;
+    xr.running = true;
+    xr.xrPollEvent = [](XrInstance, XrEventDataBuffer*) { return XR_EVENT_UNAVAILABLE; };
+    xr.xrWaitFrame = [](XrSession, const XrFrameWaitInfo*, XrFrameState* frame) {
+        ++frame->predictedDisplayTime;
+        frame->shouldRender = XR_TRUE;
+        return XR_SUCCESS;
+    };
+    xr.xrBeginFrame = [](XrSession, const XrFrameBeginInfo*) { return XR_SUCCESS; };
+    xr.xrEndFrame = [](XrSession, const XrFrameEndInfo* end) {
+        if (end->displayTime == 1)
+            require(end->layerCount == 1 &&
+                        end->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_QUAD,
+                    "The menu frame did not submit a quad layer");
+        if (end->displayTime == 2) {
+            require(end->layerCount == 1 &&
+                        end->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION,
+                    "The first gameplay frame did not submit a projection layer");
+            const auto& projection =
+                *reinterpret_cast<const XrCompositionLayerProjection*>(end->layers[0]);
+            require(projection.viewCount == 2 &&
+                        std::abs(projection.views[1].pose.position.x -
+                                 projection.views[0].pose.position.x - .064f) < 1e-5f &&
+                        projection.views[0].pose.orientation.y == -.05f &&
+                        projection.views[1].pose.orientation.y == -.05f,
+                    "The projection layer lost the runtime's individual eye poses");
+        }
+        return XR_SUCCESS;
+    };
+    xr.xrLocateViews = [](XrSession, const XrViewLocateInfo* info, XrViewState* state, uint32_t,
+                          uint32_t* count, XrView* views) {
+        const auto time = info->displayTime;
+        *count = 2;
+        state->viewStateFlags = validEyeFlags;
+        if (time == 5)
+            state->viewStateFlags &= ~XR_VIEW_STATE_POSITION_VALID_BIT;
+        if (time >= 7 && time != 12)
+            state->viewStateFlags |= XR_VIEW_STATE_POSITION_TRACKED_BIT |
+                                     XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+        const float center = time >= 7 ? .01f * time + (time >= 17 ? 3.f : 0.f) : .25f * time;
+        views[0].pose = {{0, -.05f, 0, std::sqrt(1.f - .05f * .05f)}, {center - .032f, 1, 0}};
+        views[1].pose = {{0, -.05f, 0, -std::sqrt(1.f - .05f * .05f)}, {center + .032f, 1, 0}};
+        views[0].fov = views[1].fov = {-.8f, .8f, .7f, -.7f};
+        if (time == 6)
+            views[1].fov.angleRight = std::numeric_limits<float>::quiet_NaN();
+        return XR_SUCCESS;
+    };
+    xr.xrLocateSpace = [](XrSpace, XrSpace, XrTime time, XrSpaceLocation* head) {
+        if (time == 3)
+            return XR_ERROR_TIME_INVALID;
+        const bool missing = time == 2 || (time >= 7 && time % 2);
+        head->locationFlags = missing ? XR_SPACE_LOCATION_ORIENTATION_VALID_BIT : validHeadFlags;
+        head->pose = {{0, 0, 0, 1}, {time >= 7 ? .01f * time : .25f * time, 1, 0}};
+        return XR_SUCCESS;
+    };
+    auto anchor = [&] {
+        return xr.updateTrackingOrigin();
+    };
+    require(xr.beginFrame() && !xr.headFromEyes && anchor() && xr.trackingOrigin.generation == 1,
+            "The menu frame did not use the located head pose");
+    XrCompositionLayerQuad menu{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    xr.endFrame(false, &menu);
+    require(xr.beginFrame() && xr.headFromEyes && anchor() && xr.trackingOrigin.generation == 1,
+            "Valid stereo with a missing head position blanked gameplay");
+    require(std::abs(xr.head.pose.position.x - .5f) < 1e-5f &&
+                std::abs(xr.head.pose.orientation.w - 1.f) < 1e-5f &&
+                xr.head.locationFlags == validHeadFlags,
+            "The fallback head pose did not center the canted eyes");
+    xr.endFrame(true);
+    require(xr.beginFrame() && xr.headFromEyes && anchor() && xr.trackingOrigin.generation == 1,
+            "A failed head lookup with valid eyes disrupted the derived tracking origin");
+    xr.endFrame(false);
+    require(xr.beginFrame() && !xr.headFromEyes && anchor() && xr.trackingOrigin.generation == 1,
+            "The camera recentered when the continuous head pose returned");
+    xr.endFrame(false);
+    require(!xr.beginFrame() && validHeadPose(xr.head),
+            "A missing eye position should block stereo while leaving the menu pose available");
+    xr.endFrame(false);
+    require(!xr.beginFrame() && validHeadPose(xr.head),
+            "An invalid field of view should block stereo while leaving the menu pose available");
+    xr.endFrame(false);
+    // Alternate inferred VIEW and tracked stereo every frame during a lean.
+    for (int time = 7; time <= 16; ++time) {
+        require(xr.beginFrame() && xr.headFromEyes == bool(time % 2) && anchor() &&
+                    xr.trackingOrigin.generation == 2,
+                "Changing pose sources repeatedly recentered the camera");
+        const auto relative = relativeEyePose(gameOrientation(0, 0), xr.trackingOrigin.pose,
+                                              xr.head.pose);
+        require(std::abs(relative.position.x - .01f * (time - 7)) < 1e-5f,
+                "Switching between head and stereo poses lost the player's lean");
+        xr.endFrame(true);
+    }
+    require(xr.beginFrame() && xr.headFromEyes && anchor() && xr.trackingOrigin.generation == 3,
+            "A discontinuous stereo fallback kept the old origin");
+    xr.endFrame(true);
+    XrSpaceLocation head = xr.head;
+    head.pose.orientation.w = -head.pose.orientation.w;
+    require(xr.trackingOrigin.update(head, xr.viewStateFlags, 18, false) &&
+                xr.trackingOrigin.generation == 3,
+            "Equivalent quaternion signs reset the tracking origin");
+    head.pose.orientation = gameOrientation(1.6f, 0);
+    require(xr.trackingOrigin.update(head, xr.viewStateFlags, 19, true) &&
+                xr.trackingOrigin.generation == 4,
+            "An abrupt orientation change during fallback kept the old origin");
+}
+
 void verifyTrackingOrigin() {
     using namespace dtvr;
     constexpr auto validHead =
@@ -193,14 +337,30 @@ void verifyTrackingOrigin() {
         validEyes | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT | XR_VIEW_STATE_POSITION_TRACKED_BIT;
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
     head.pose = {{0, 0, 0, 1}, {0, 0, 0}};
-    TrackingOrigin origin;
-    require(!origin.update(head, trackedEyes, 1), "Invalid head pose accepted as origin");
+    TrackingOrigin startup;
+    require(!startup.update(head, trackedEyes, 1), "Invalid head pose accepted as origin");
     head.locationFlags = validHead;
-    require(!origin.update(head, trackedEyes, 2), "Untracked startup head accepted as origin");
+    require(startup.update(head, validEyes, 2) && startup.generation == 1,
+            "Valid startup poses without TRACKED flags blanked gameplay");
+    head.pose.position.x = .25f;
+    require(startup.update(head, validEyes, 3) && startup.generation == 1 &&
+                startup.pose.position.x == 0,
+            "Valid-only head movement kept recentering");
     head.locationFlags = trackedHead;
-    require(!origin.update(head, validEyes, 3), "Untracked startup eyes accepted as origin");
-    require(origin.generation == 0, "Startup captured a stale origin");
+    head.pose.position.x = 5.f;
+    require(startup.update(head, validEyes, 4) && startup.generation == 2 &&
+                startup.pose.position.x == 5.f,
+            "Head tracking recovery with valid-only eyes did not recenter");
+    head.pose.position.x = 10.f;
+    require(startup.update(head, trackedEyes, 5) && startup.generation == 3 &&
+                startup.pose.position.x == 10.f,
+            "Eye tracking recovery retained the inferred startup origin");
+    require(!startup.update(head, XR_VIEW_STATE_ORIENTATION_VALID_BIT, 6),
+            "Invalid eye position accepted for rendering");
+    require(!startup.update(head, XR_VIEW_STATE_POSITION_VALID_BIT, 7),
+            "Invalid eye orientation accepted for rendering");
 
+    TrackingOrigin origin;
     head.pose = {gameOrientation(.7f, -.2f), {3.5f, 1.6f, -4.f}};
     require(origin.update(head, trackedEyes, 4), "Tracked startup pose rejected");
     const auto initial = origin.pose;
@@ -217,10 +377,12 @@ void verifyTrackingOrigin() {
     // WiVRn/runtime tracking recovery may move LOCAL coordinates by meters.
     // Valid last-known poses must not leave that movement as an orbit radius.
     head.locationFlags = validHead;
-    require(!origin.update(head, trackedEyes, 6), "Tracking loss did not invalidate origin");
+    require(origin.update(head, trackedEyes, 6) && origin.generation == 2 &&
+                origin.pose.position.x == head.pose.position.x,
+            "Valid inferred pose did not render with a fresh origin");
     head.locationFlags = trackedHead;
     head.pose = {gameOrientation(-.4f, .1f), {-5.f, 1.7f, 8.f}};
-    require(origin.update(head, trackedEyes, 7) && origin.generation == 2,
+    require(origin.update(head, trackedEyes, 7) && origin.generation == 3,
             "Tracking recovery did not capture a new origin");
     auto verifyCenteredStereo = [&] {
         for (float yaw : {-3.f, -1.5f, 0.f, 1.5f, 3.f}) {
@@ -250,28 +412,31 @@ void verifyTrackingOrigin() {
     // Queue out of order to ensure a later event cannot hide an earlier one.
     origin.spaceChangePending(40);
     origin.spaceChangePending(20);
-    require(origin.update(head, trackedEyes, 19) && origin.generation == 2,
+    require(origin.update(head, trackedEyes, 19) && origin.generation == 3,
             "Future space change reset the origin early");
     head.pose.position.x += 4;
-    require(origin.update(head, trackedEyes, 20) && origin.generation == 3,
+    require(origin.update(head, trackedEyes, 20) && origin.generation == 4,
             "Space change did not reset at its effective time");
     verifyCenteredStereo();
     head.pose.position.x += .1f;
-    require(origin.update(head, trackedEyes, 21) && origin.generation == 3,
+    require(origin.update(head, trackedEyes, 21) && origin.generation == 4,
             "Space change reset more than once");
     origin.reset(); // F9, scene, controlled-entity or VR enable transition.
-    require(origin.update(head, trackedEyes, 30) && origin.generation == 4,
+    require(origin.update(head, trackedEyes, 30) && origin.generation == 5,
             "Explicit recenter did not capture a new origin");
     head.pose.position.z -= 7;
-    require(origin.update(head, trackedEyes, 40) && origin.generation == 5,
+    require(origin.update(head, trackedEyes, 40) && origin.generation == 6,
             "Explicit recenter discarded a pending runtime space change");
     verifyCenteredStereo();
-    require(origin.update(head, trackedEyes, 41) && origin.generation == 5,
+    require(origin.update(head, trackedEyes, 41) && origin.generation == 6,
             "Consumed space changes remained pending");
 
-    require(!origin.update(head, validEyes, 42), "Eye tracking loss did not reset origin");
-    require(origin.update(head, trackedEyes, 43) && origin.generation == 6,
+    require(origin.update(head, validEyes, 42) && origin.generation == 7,
+            "Valid-only eyes blanked gameplay during tracking loss");
+    head.pose.position.z += 3.f;
+    require(origin.update(head, trackedEyes, 43) && origin.generation == 8,
             "Eye tracking recovery did not recenter");
+    verifyCenteredStereo();
     head.pose.position.x = std::numeric_limits<float>::quiet_NaN();
     require(!origin.update(head, trackedEyes, 44), "Nonfinite origin accepted");
     head.pose.position.x = 0;
@@ -349,8 +514,9 @@ void verifyHorizonOffset() {
             "Look input did not tilt the view");
     require(close(horizon.update(game -= .03f, false, true), .25f),
             "The look angle did not stay put while the vehicle pitched");
-    require(close(horizon.update(game -= .5f, false, true), -.25f),
-            "A camera cut must follow the game camera");
+    game -= .5f;
+    require(close(horizon.update(game, false, true), game) && horizon.vehiclePitch() == 0,
+            "A camera cut retained the previous camera's vehicle pitch");
     for (int i = 0; i < 100; ++i)
         horizon.update(game += .05f, false, true);
     require(close(horizon.vehiclePitch(), HorizonOffset::maxVehiclePitch),
@@ -360,6 +526,31 @@ void verifyHorizonOffset() {
     require(close(horizon.pitch(), before), "A non-finite game pitch changed the horizon");
     require(close(horizon.update(game, false, false), std::min(game, HorizonOffset::limit)),
             "Leaving a vehicle must drop the removed vehicle pitch");
+
+    MousePitchInput mouse;
+    mouse.moved({0, 20}, true);
+    XINPUT_GAMEPAD gamepad{};
+    gamepad.sThumbRX = -32768;
+    PadState pad;
+    pad.axes[2] = 32767;
+    horizon.reset();
+    horizon.update(0, false, true);
+    for (int i = 1; i <= 10; ++i) {
+        const bool pitch = mouse.moved({i, 20}, true) || gamepadPitchInput(gamepad) ||
+                           vrPitchInput(pad);
+        require(close(horizon.update(i * .02f, pitch, true), 0),
+                "Horizontal look let the vehicle tilt the horizon");
+    }
+    for (int i = 9; i >= 0; --i)
+        require(close(horizon.update(i * .02f, false, true), 0),
+                "Looking sideways on a slope left a permanent tilt");
+    gamepad.sThumbRY = -32768;
+    pad.axes[3] = 10000;
+    require(mouse.moved({10, 21}, true) && gamepadPitchInput(gamepad) && vrPitchInput(pad),
+            "Vertical look input was ignored");
+    pad.buttons[9] = true;
+    require(!vrPitchInput(pad) && !mouse.moved({10, 50}, false) && !mouse.moved({10, 80}, true),
+            "Implement or unfocused mouse motion triggered pitch input");
 }
 void verifyEyeDistance() {
     using namespace dtvr;
@@ -455,6 +646,8 @@ int main() {
     try {
         dtvr::verifyCameraMath();
         dtvr::verifyControllerMapping();
+        verifyDefaultDozerSticks();
+        verifyStereoFrameTracking();
         verifyTrackingOrigin();
         verifyRenderPerformance();
         verifyEyeDistance();

@@ -132,6 +132,7 @@ class XrBridge {
     HANDLE interopEvent = nullptr;
     uint64_t interopValue = 0;
     bool running = false, quit = false, visible = false, frameBegun = false;
+    bool stereoReady = false, headFromEyes = false;
     bool focused = false, picoControllerProfile = false, eyeGazeSupported = false;
     double waitMilliseconds = 0;
     uint64_t frameCount = 0;
@@ -242,6 +243,10 @@ class XrBridge {
             !useD3D11 && std::strcmp(properties.runtimeName, "SteamVR/OpenXR") == 0 &&
             requirements.adapterLuid.HighPart == 0 && requirements.adapterLuid.LowPart == 0;
     }
+    D3D_FEATURE_LEVEL minimumD3D12Level() const {
+        // A D3D11 runtime can request 10_0, but our renderer always uses D3D12.
+        return std::max(D3D_FEATURE_LEVEL_11_0, requirements.minFeatureLevel);
+    }
     void bind(ID3D12Device* device, ID3D12CommandQueue* queue, float resolutionScale = 0.5f) {
         const auto actual = device->GetAdapterLuid();
         if (tryUnspecifiedAdapter)
@@ -252,12 +257,13 @@ class XrBridge {
                  actual.LowPart != requirements.adapterLuid.LowPart)
             throw std::runtime_error(
                 "Game and OpenXR runtime use different GPUs. Select the same GPU for the game and VR runtime, then restart.");
+        const auto minimum = minimumD3D12Level();
         D3D12_FEATURE_DATA_FEATURE_LEVELS levels{};
         levels.NumFeatureLevels = 1;
-        levels.pFeatureLevelsRequested = &requirements.minFeatureLevel;
+        levels.pFeatureLevelsRequested = &minimum;
         check_hr(device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &levels, sizeof(levels)),
                  "Check OpenXR GPU feature level");
-        if (levels.MaxSupportedFeatureLevel < requirements.minFeatureLevel)
+        if (levels.MaxSupportedFeatureLevel < minimum)
             throw std::runtime_error("Game GPU does not meet the OpenXR feature level requirement");
         XrGraphicsBindingD3D12KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};
         binding.device = device;
@@ -408,6 +414,10 @@ class XrBridge {
             check_xr(result, "Poll VR events");
     }
     bool beginFrame() {
+        stereoReady = false;
+        headFromEyes = false;
+        viewStateFlags = 0;
+        head = {XR_TYPE_SPACE_LOCATION};
         poll();
         if (!running || quit)
             return false;
@@ -427,12 +437,26 @@ class XrBridge {
         uint32_t count = 0;
         check_xr(xrLocateViews(session, &locate, &state, 2, &count, views.data()),
                  "Locate headset eye views");
-        check_xr(xrLocateSpace(headSpace, localSpace, frame.predictedDisplayTime, &head),
-                 "Locate headset pose");
         viewStateFlags = state.viewStateFlags;
-        return frame.shouldRender && count == 2 &&
-               (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) &&
-               (state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) && validHeadPose(head);
+        stereoReady = frame.shouldRender && count == views.size() &&
+                      validStereoViews(views, viewStateFlags);
+        const auto headResult =
+            xrLocateSpace(headSpace, localSpace, frame.predictedDisplayTime, &head);
+        if (XR_FAILED(headResult)) {
+            if (!stereoReady || headResult == XR_ERROR_SESSION_LOST ||
+                headResult == XR_ERROR_INSTANCE_LOST)
+                check_xr(headResult, "Locate headset pose");
+            head = {XR_TYPE_SPACE_LOCATION};
+        }
+        headFromEyes = stereoReady && !validHeadPose(head);
+        if (headFromEyes)
+            head = stereoHeadPose(views, viewStateFlags);
+        if (!stereoReady)
+            trackingOrigin.reset();
+        return stereoReady;
+    }
+    bool updateTrackingOrigin() {
+        return trackingOrigin.update(head, viewStateFlags, frame.predictedDisplayTime, headFromEyes);
     }
     void acquireImage(Eye& target) {
         XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -496,12 +520,11 @@ class XrBridge {
         ++frameCount;
     }
     void createD3D11Interop(ID3D12Device* device, ID3D12CommandQueue* queue) {
-        using Create =
-            HRESULT(WINAPI*)(IUnknown*, UINT, const D3D_FEATURE_LEVEL*, UINT, IUnknown* const*,
-                             UINT, UINT, ID3D11Device**, ID3D11DeviceContext**, D3D_FEATURE_LEVEL*);
-        HMODULE library = LoadLibraryW(L"d3d11on12.dll");
+        // D3D11CreateDevice already links D3D11.dll, which also exports this entry point.
+        HMODULE library = GetModuleHandleW(L"d3d11.dll");
         auto create =
-            library ? reinterpret_cast<Create>(GetProcAddress(library, "D3D11On12CreateDevice"))
+            library ? reinterpret_cast<PFN_D3D11ON12_CREATE_DEVICE>(
+                          GetProcAddress(library, "D3D11On12CreateDevice"))
                     : nullptr;
         IUnknown* queues[] = {queue};
         D3D_FEATURE_LEVEL level;

@@ -3,11 +3,31 @@
 #include <xinput.h>
 #include <algorithm>
 #include <atomic>
+#include "controller_mapping.hpp"
 
 namespace dtvr {
-// Reports recent camera-look input that the VR mod does not generate itself:
-// mouse movement over the focused game and a physical XInput right stick.
-// Used only by horizon lock to tell look input apart from vehicle motion.
+// Only pitch input should suspend vehicle compensation. Older dozer builds
+// use LB + right stick for the blade.
+inline bool vrPitchInput(const PadState& pad) {
+    return pad.axes[3] != 0 && !pad.buttons[9];
+}
+inline bool gamepadPitchInput(const XINPUT_GAMEPAD& pad) {
+    return std::abs(int(pad.sThumbRY)) > XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
+}
+
+class MousePitchInput {
+    LONG previousY = 0;
+    bool primed = false;
+
+  public:
+    bool moved(POINT point, bool focused) {
+        const bool vertical = focused && primed && point.y != previousY;
+        previousY = point.y;
+        primed = focused;
+        return vertical;
+    }
+};
+
 class LookInputMonitor {
     static inline std::atomic<ULONGLONG> lastMouse{0};
     using GetState = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
@@ -22,8 +42,9 @@ class LookInputMonitor {
         return process == GetCurrentProcessId();
     }
     static LRESULT CALLBACK mouseHook(int code, WPARAM message, LPARAM data) {
-        // Low-level hooks see relative mouse motion even while the cursor is captured.
-        if (code == HC_ACTION && message == WM_MOUSEMOVE && gameFocused())
+        static MousePitchInput mouse;
+        if (code == HC_ACTION && message == WM_MOUSEMOVE &&
+            mouse.moved(reinterpret_cast<const MSLLHOOKSTRUCT*>(data)->pt, gameFocused()))
             lastMouse.store(GetTickCount64(), std::memory_order_relaxed);
         return CallNextHookEx(nullptr, code, message, data);
     }
@@ -53,9 +74,7 @@ class LookInputMonitor {
             connected[i] = getState(i, &state) == ERROR_SUCCESS;
             if (!connected[i])
                 continue;
-            const int x = state.Gamepad.sThumbRX, y = state.Gamepad.sThumbRY;
-            constexpr int deadzone = XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE;
-            looking |= x * x + y * y > deadzone * deadzone;
+            looking |= gamepadPitchInput(state.Gamepad);
         }
         return looking;
     }
@@ -76,8 +95,7 @@ class LookInputMonitor {
         return true;
     }
 
-    // True while the player moves a camera input, and briefly afterwards so
-    // the game's camera smoothing can finish. vrStick reports the VR right stick.
+    // Keep pitch active briefly so the game's camera smoothing can finish.
     bool looking(bool vrStick, ULONGLONG graceMs = 300) {
         const auto now = GetTickCount64();
         if (vrStick || gamepadLooking())

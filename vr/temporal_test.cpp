@@ -43,6 +43,7 @@ int main() {
         TemporalFilter filter;
         constexpr unsigned width = 32, height = 32;
         filter.setup(device.Get(), width, height, temporalShader, sizeof(temporalShader) - 1);
+        filter.prepareHistory(0);
         std::array<ComPtr<ID3D12Resource>, 2> sources, uploads;
         std::array<float*, 2> mapped{};
         D3D12_RESOURCE_DESC texture{};

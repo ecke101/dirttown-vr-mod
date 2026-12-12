@@ -83,7 +83,7 @@ std::unique_ptr<dtvr::Foveation> foveation;
 std::atomic<dtvr::Foveation*> foveationUploads{nullptr};
 enum class FoveationMode { off, fixed, tracked };
 FoveationMode foveationMode = FoveationMode::off;
-bool foveationChecked = false, foveationAvailable = false;
+bool foveationAvailable = false;
 thread_local void* foveationCommand = nullptr;
 thread_local void* foveatedPass = nullptr;
 thread_local ID3D12Resource* rateImage = nullptr;
@@ -390,21 +390,21 @@ bool beginGameFrame(void* cmd) {
         }
         transfer = std::make_unique<EyeTransfer>();
         transfer->setup(queue, *xr);
-        if (foveationMode != FoveationMode::off && !foveationChecked) {
-            foveationChecked = true;
+        foveationAvailable = false;
+        if (foveationMode != FoveationMode::off) {
             try {
-                auto candidate = std::make_unique<Foveation>();
-                if (candidate->setup(device.Get(), queue, xr->renderWidth, xr->renderHeight)) {
-                    foveation = std::move(candidate);
+                if (!foveation) {
+                    foveation = std::make_unique<Foveation>();
                     foveationUploads.store(foveation.get());
-                } else {
-                    log("Foveation unavailable: the game device does not support D3D12 VRS tier 2");
                 }
+                foveationAvailable =
+                    foveation->setup(device.Get(), queue, xr->renderWidth, xr->renderHeight);
+                if (!foveationAvailable)
+                    log("Foveation unavailable: the game device does not support D3D12 VRS tier 2");
             } catch (const std::exception& e) {
                 log("Foveation setup: %s", e.what());
             }
         }
-        foveationAvailable = foveation && foveation->uses(queue);
         const bool trackGaze = foveationAvailable && foveationMode == FoveationMode::tracked &&
                                xr->eyeGazeSupported;
         if (foveationAvailable)
@@ -465,11 +465,25 @@ bool beginGameFrame(void* cmd) {
             log("Eye distance: %.2fx OpenXR eye spacing", hotkeys.eyeDistance());
         }
     }
-    transfer->setAntialiasing(antialiasing);
-    const bool draw = xr->beginFrame();
+    xr->beginFrame();
     if (xr->quit)
         throw std::runtime_error("Headset session ended; reconnecting");
-    frameDraw = enabled && draw;
+    frameDraw = enabled && xr->frameBegun && xr->frame.shouldRender && dtvr::validHeadPose(xr->head);
+    // Record pose availability changes so a black headset can be diagnosed
+    // without logging every frame.
+    const std::array<uint64_t, 9> frameStatus{
+        (uint64_t)xr->running, (uint64_t)xr->visible, (uint64_t)xr->focused,
+        (uint64_t)xr->frame.shouldRender, (uint64_t)xr->viewStateFlags,
+        (uint64_t)xr->head.locationFlags, (uint64_t)xr->headFromEyes,
+        (uint64_t)xr->stereoReady, (uint64_t)frameDraw};
+    static std::optional<std::array<uint64_t, 9>> previousFrameStatus;
+    if (!previousFrameStatus || *previousFrameStatus != frameStatus) {
+        log("VR frame status: running=%d visible=%d focused=%d should-render=%u eye-flags=0x%llx head-flags=0x%llx head-from-eyes=%d stereo-ready=%d draw=%d",
+            xr->running, xr->visible, xr->focused, xr->frame.shouldRender,
+            (unsigned long long)xr->viewStateFlags,
+            (unsigned long long)xr->head.locationFlags, xr->headFromEyes, xr->stereoReady, frameDraw);
+        previousFrameStatus = frameStatus;
+    }
     if (!frameDraw) {
         eyeSchedule.invalidate();
         dynamicResolution.resetTiming();
@@ -907,6 +921,12 @@ bool submitHook(void* cmd) {
                 transfer->submit(*xr, showStereo, panel ? &*panel : nullptr, pointer,
                                  gameUi.pointerDown(), tools, updatedEyes);
             xr->endFrame(showStereo, panel ? &quad : nullptr, updatedEyes);
+            static thread_local bool previouslySubmittedStereo = false;
+            if (showStereo != previouslySubmittedStereo) {
+                log("VR gameplay stereo: %s; updated-eyes=0x%x panel=%d",
+                    showStereo ? "submitted" : "paused", updatedEyes, panel.has_value());
+                previouslySubmittedStereo = showStereo;
+            }
             if (showStereo) {
                 eyeSchedule.submitted(updatedEyes);
                 if (autoResolution) {
@@ -970,7 +990,7 @@ bool submitHook(void* cmd) {
 void renderStereo(void* renderer, void* cmd, void* world, const void* camera, float time,
                   void* extra) {
     using namespace dtvr;
-    if (!beginGameFrame(cmd)) {
+    if (!beginGameFrame(cmd) || !xr->stereoReady) {
         virtualPad.neutral();
         if (xr && xr->frameBegun && !windowFrame.command)
             xr->endFrame(false);
@@ -988,7 +1008,16 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     }
     auto& origin = xr->trackingOrigin;
     const auto previousGeneration = origin.generation;
-    if (!origin.update(xr->head, xr->viewStateFlags, xr->frame.predictedDisplayTime)) {
+    const bool poseReady = xr->updateTrackingOrigin();
+    static std::optional<bool> previousPoseReady;
+    if (!previousPoseReady || *previousPoseReady != poseReady) {
+        log("VR gameplay pose: %s; eye-flags=0x%llx head-flags=0x%llx head-pose-valid=%d",
+            poseReady ? "ready" : "waiting (stereo skipped)",
+            (unsigned long long)xr->viewStateFlags,
+            (unsigned long long)xr->head.locationFlags, validHeadPose(xr->head));
+        previousPoseReady = poseReady;
+    }
+    if (!poseReady) {
         origin.reset();
         toolBelt = {};
         virtualPad.neutral();
@@ -1010,8 +1039,17 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         at<uint32_t>(renderer, layout.renderWidth + 4) != renderHeight) {
         vrRenderer = renderer;
         resizeOriginal(renderer, renderWidth, renderHeight, 1);
-        transfer->setRenderExtent(renderWidth, renderHeight);
         eyeSchedule.invalidate();
+    }
+    try {
+        transfer->prepareFrame(renderWidth, renderHeight, eyeSchedule, antialiasing);
+    } catch (const std::exception& e) {
+        // History allocation can fail after a resolution increase. Render an
+        // unjittered stereo pair and allow F11 to retry later.
+        log("Temporal antialiasing disabled: %s", e.what());
+        antialiasing = false;
+        eyeSchedule.invalidate();
+        transfer->prepareFrame(renderWidth, renderHeight, eyeSchedule, false);
     }
     updatedEyes = eyeSchedule.select(alternateEyes);
     xr->acquire(updatedEyes);
@@ -1027,9 +1065,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     horizonActive = locked;
     if (locked) {
         anchor.orientation = levelHeading(anchor.orientation);
-        // Old builds move the dozer blade with LB + right stick; that is not looking.
-        const auto pad = virtualPad.snapshot();
-        const bool vrLook = (pad.axes[2] || pad.axes[3]) && !pad.buttons[9];
+        const bool vrLook = vrPitchInput(virtualPad.snapshot());
         pitch = horizon.update(source.pitch, lookInput.looking(vrLook), !playerOnFoot(world));
         if (xr->frameCount % 600 == 1)
             log("Horizon lock: game pitch %.1f deg, vehicle pitch removed %.1f deg",
@@ -1106,16 +1142,26 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
             static_cast<D3D12_RESOURCE_STATES>(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                                                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         auto state = (usage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
-        transfer->capture(i, list, resource, state);
-        if (antialiasing) {
-            void* normalContainer = at<void*>(renderer, layout.normalTarget);
-            auto* normals = nativeTexture(normalContainer);
-            if (!normals)
-                throw std::runtime_error("Missing native normal/depth target");
-            const auto normalUsage = at<uint32_t>(normalContainer, 8);
-            auto normalState =
-                (normalUsage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
-            transfer->captureDepth(i, list, normals, normalState);
+        try {
+            transfer->capture(i, list, resource, state);
+            if (antialiasing) {
+                void* normalContainer = at<void*>(renderer, layout.normalTarget);
+                auto* normals = nativeTexture(normalContainer);
+                if (!normals)
+                    throw std::runtime_error("Missing native normal/depth target");
+                const auto normalUsage = at<uint32_t>(normalContainer, 8);
+                auto normalState =
+                    (normalUsage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
+                transfer->captureDepth(i, list, normals, normalState);
+            }
+        } catch (const std::exception&) {
+            // History may fit while the capture textures do not. Discard this
+            // jittered frame and free history before retrying the next capture.
+            if (antialiasing) {
+                antialiasing = false;
+                log("Temporal antialiasing disabled after capture failure");
+            }
+            throw;
         }
     }
     pendingCommand.store(cmd);
@@ -1127,6 +1173,12 @@ void renderHook(void* renderer, void* cmd, void* world, const void* camera, floa
     // Play-mode view, excluding the animated main menu/site browser cameras.
     if (vrRequested && (caller == gameBuild.playCallers[0] || caller == gameBuild.playCallers[1])) {
         try {
+            static void* previousRenderer = nullptr;
+            if (previousRenderer != renderer) {
+                log("VR gameplay renderer: caller=0x%llx renderer=%p",
+                    (unsigned long long)caller, renderer);
+                previousRenderer = renderer;
+            }
             renderStereo(renderer, cmd, world, camera, time, extra);
         } catch (const std::exception& e) {
             clearFoveatedPass();

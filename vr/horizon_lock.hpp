@@ -28,9 +28,9 @@ class HorizonOffset {
         if (!std::isfinite(gamePitch))
             return result;
         const float delta = gamePitch - previous;
-        if (!primed || !inVehicle)
+        if (!primed || !inVehicle || (!looking && std::abs(delta) >= cut))
             bias = 0;
-        else if (!looking && std::abs(delta) < cut)
+        else if (!looking)
             bias = std::clamp(bias + delta, -maxVehiclePitch, maxVehiclePitch);
         primed = true;
         previous = gamePitch;

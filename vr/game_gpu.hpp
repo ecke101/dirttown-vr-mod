@@ -165,19 +165,23 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     void showNoTasks() {
         hud.show(std::nullopt);
     }
-    void setAntialiasing(bool enabled) {
-        temporal.setEnabled(enabled);
-    }
     void resetHistory() {
         temporal.reset();
     }
-    void setRenderExtent(uint32_t w, uint32_t h) {
-        if (width == w && height == h)
-            return;
-        width = w;
-        height = h;
-        copies = {};
-        temporal.resize(w, h);
+    // The game can resize its own targets before the stereo hook runs.
+    // Synchronize our resources independently, before selecting or jittering eyes.
+    void prepareFrame(uint32_t w, uint32_t h, EyeSchedule& schedule, bool antialiasing) {
+        if (width != w || height != h) {
+            width = w;
+            height = h;
+            copies = {};
+            temporal.resize(w, h);
+            schedule.invalidate();
+        }
+        temporal.setEnabled(antialiasing);
+        if (antialiasing)
+            for (unsigned i = 0; i < 2; ++i)
+                temporal.prepareHistory(i);
     }
     void setView(unsigned eye, const TemporalView& view) {
         temporal.setView(eye, view);
@@ -188,6 +192,9 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     }
     void capture(unsigned eye, ID3D12GraphicsCommandList* gameCommands, ID3D12Resource* source,
                  D3D12_RESOURCE_STATES state) {
+        const auto desc = source->GetDesc();
+        if (desc.Width != width || desc.Height != height)
+            throw std::runtime_error("Game colour target differs from VR capture extent");
         captureColor(copies[eye], gameCommands, source, state);
     }
     void captureUi(ID3D12GraphicsCommandList* gameCommands, ID3D12Resource* source) {
@@ -276,6 +283,14 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
                 std::optional<ToolBeltView> tools = {}, unsigned updatedEyes = bothEyes) {
         check_hr(allocator->Reset(), "Reset eye allocator");
         check_hr(commands->Reset(allocator.Get(), pipeline.Get()), "Reset eye commands");
+        // A failed recording must leave the allocator reusable on the next frame.
+        struct Recording {
+            ID3D12GraphicsCommandList* list;
+            ~Recording() {
+                if (list)
+                    list->Close();
+            }
+        } recording{commands.Get()};
         if (stereo)
             hud.uploadIfChanged(commands.Get(), tools);
         for (unsigned i = 0; stereo && i < 2; ++i) {
@@ -310,6 +325,7 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         }
         if (panel)
             drawPanel(xr, *panel, cursor, pressed);
+        recording.list = nullptr;
         check_hr(commands->Close(), "Close eye blit commands");
         ID3D12CommandList* lists[] = {commands.Get()};
         queue->ExecuteCommandLists(1, lists);

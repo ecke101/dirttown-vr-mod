@@ -41,6 +41,11 @@ Rendering options
 These settings are under **Advanced setup** and take effect on launch.
 Dynamic resolution and foveated rendering are off by default.
 
+If the mod cannot allocate textures for temporal antialiasing, it turns
+antialiasing off for the session and records the error in ``inject.log``.
+Press **F11** to retry. If the error returns, lower the render resolution
+in the launcher before starting the game again.
+
 Comfort
 -------
 
@@ -49,7 +54,8 @@ a vehicle climbs or descends a slope. **Lock horizon** (under **Display &
 controls**) keeps the horizon level with the real world instead. The view
 still turns with the vehicle and the game camera's heading. Looking up or down
 with the mouse, the VR right stick or a gamepad's right stick still tilts the
-view, and the tilt stays where you leave it while the vehicle pitches. On foot
+view. Looking sideways keeps pitch compensation active. A sudden camera
+change clears the previous camera's pitch compensation. On foot
 the view follows the game camera's full look range. Recentering (F9) leaves
 your look angle alone and uses your head's heading only, so a tilted head at
 recenter time does not tilt the world. Mouse look is detected only
@@ -65,6 +71,8 @@ Controls
   Antialiasing is off by default; enable it in the launcher or with F11.
   The headset also recenters after tracking recovery, runtime origin changes,
   loading a scene, entering/exiting a vehicle, and re-enabling VR.
+  If the runtime temporarily loses the head pose but still supplies both eye
+  poses, the mod uses their midpoint and preserves continuous head movement.
 * Shift+F9 / Shift+F10: decrease / increase eye distance in 0.1x steps, from
   0.5x to 2x. A label in the headset shows the value for four seconds.
   1x uses the eye spacing reported by OpenXR. Only eye separation changes;
@@ -143,12 +151,14 @@ the bundled dependency notices.
 ``--both-eyes``, ``--fixed-resolution`` and ``--foveation off`` override saved
 rendering options for the current launch.
 
-On Linux with WiVRn, a saved SteamVR path can make Proton open Dirt Town
-on the desktop even when the launcher detects the headset. If XRizer is
-installed under ``/opt/xrizer``, point Proton to its OpenVR paths file for
-this launch::
+On Linux, Proton can try to start SteamVR even when the launcher detects
+your headset through WiVRn. When you select a WiVRn runtime manifest, the
+launcher uses XRizer from ``/opt/xrizer`` if installed. This applies only to
+the launched process and preserves explicit ``VR_PATHREG_OVERRIDE`` and
+``VR_OVERRIDE`` settings. For an XRizer installation elsewhere, specify its
+OpenVR paths file when starting the launcher::
 
-    VR_PATHREG_OVERRIDE=/opt/xrizer/openvrpaths.vrpath ./dirttown-vr \
+    VR_PATHREG_OVERRIDE=/path/to/xrizer/openvrpaths.vrpath ./dirttown-vr \
         launch --runtime /usr/share/openxr/1/openxr_wivrn.json
 
 ``hook-test`` verifies the detected addresses and installs the hooks with the

@@ -193,6 +193,9 @@ class TemporalFilter {
         if (value != enabled) {
             enabled = value;
             reset();
+            if (!enabled)
+                for (auto& eye : eyes)
+                    eye.images = {};
         }
     }
     void reset() {
@@ -243,7 +246,8 @@ class TemporalFilter {
         createTextureView(device.Get(), source, eyeColourFormat(source), srvCpu(index * 6));
         if (!eye.normalDepth)
             throw std::runtime_error("Temporal resolve needs normal/depth capture");
-        prepareHistory(index);
+        if (!eye.images[0].colour)
+            throw std::runtime_error("Temporal history was not prepared before recording");
         const auto& current = eye.current;
         const auto& previous = eye.previous;
         float delta[3];

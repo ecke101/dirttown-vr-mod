@@ -90,7 +90,8 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
                  "Create test commands");
         EyeTransfer transfer;
         transfer.setup(queue.Get(), xr);
-        transfer.setAntialiasing(antialiasing);
+        EyeSchedule schedule;
+        transfer.prepareFrame(48, 40, schedule, antialiasing);
         float colours[2][4] = {{.5f, 0, 0, 1}, {0, 0, .25f, 1}};
         for (unsigned i = 0; i < 2; ++i) {
             commands->ClearRenderTargetView(handle, colours[i], 0, nullptr);
@@ -103,8 +104,25 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
         check_hr(commands->Close(), "Close clear commands");
         ID3D12CommandList* lists[] = {commands.Get()};
         queue->ExecuteCommandLists(1, lists);
+        if (!antialiasing) {
+            // Deliberately omit depth to abort recording, then reuse the same
+            // allocator and command list for an unfiltered frame.
+            transfer.prepareFrame(48, 40, schedule, true);
+            try {
+                transfer.submit(xr);
+                throw std::runtime_error("Temporal resolve accepted a missing depth capture");
+            } catch (const std::runtime_error& error) {
+                if (std::strcmp(error.what(), "Temporal resolve needs normal/depth capture"))
+                    throw;
+            }
+            transfer.prepareFrame(48, 40, schedule, false);
+        }
         transfer.showEyeDistance(1.2f);
         transfer.submit(xr);
+        schedule.submitted(bothEyes);
+        transfer.prepareFrame(48, 40, schedule, antialiasing);
+        if (schedule.select(true) != 1)
+            throw std::runtime_error("An unchanged capture extent invalidated alternate eyes");
         if (xr.useD3D11)
             xr.copyD3D11Eyes();
         // Keep the right eye's previous output while rendering a resized left eye.
@@ -119,7 +137,14 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
         const bool vrs = foveation.setup(device.Get(), queue.Get(), 48, 40);
         if (vrs && !foveation.prepare(0, commands.Get(), commands.Get(), 36, 30, {.5f, .5f}))
             throw std::runtime_error("VRS tier 2 device failed to prepare a shading rate image");
-        transfer.setRenderExtent(36, 30);
+        // Reconnect before the old upload is submitted. The same list now
+        // references both sessions, whose images must survive until completion.
+        if (vrs && (!foveation.setup(device.Get(), queue.Get(), 256, 192) ||
+                    !foveation.prepare(0, commands.Get(), commands.Get(), 256, 192, {.5f, .5f})))
+            throw std::runtime_error("Foveation did not resize on session reconnect");
+        transfer.prepareFrame(36, 30, schedule, antialiasing);
+        if (schedule.select(true) != bothEyes)
+            throw std::runtime_error("A changed capture extent did not force a stereo refresh");
         transfer.capture(0, commands.Get(), scaled.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         if (antialiasing)
             transfer.captureDepth(0, commands.Get(), scaled.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -136,6 +161,24 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
                  "Create readback fence");
         HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         uint64_t sequence = 0;
+        if (vrs) {
+            // A new game queue must own the upload fence after reconnecting.
+            ComPtr<ID3D12CommandQueue> replacement;
+            check_hr(device->CreateCommandQueue(&q, IID_PPV_ARGS(&replacement)),
+                     "Create replacement game queue");
+            check_hr(allocator->Reset(), "Reset test allocator for reconnect");
+            check_hr(commands->Reset(allocator.Get(), nullptr), "Reset reconnect commands");
+            if (!foveation.setup(device.Get(), replacement.Get(), 128, 128) ||
+                !foveation.prepare(1, commands.Get(), commands.Get(), 128, 128, {.3f, .5f}))
+                throw std::runtime_error("Foveation did not recover on a new command queue");
+            check_hr(commands->Close(), "Close reconnect commands");
+            replacement->ExecuteCommandLists(1, lists);
+            foveation.afterSubmit(commands.Get(), true);
+            check_hr(replacement->Signal(fence.Get(), ++sequence), "Signal reconnect upload");
+            check_hr(fence->SetEventOnCompletion(sequence, event), "Wait for reconnect upload");
+            if (WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
+                throw std::runtime_error("Reconnect upload timed out");
+        }
         for (unsigned i = 0; i < 2; ++i) {
             const auto& eye = xr.eyes[i];
             unsigned char pixel[4]{};
