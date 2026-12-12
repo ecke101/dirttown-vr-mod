@@ -162,6 +162,15 @@ void selfTest() {
     require(hookTest.command.back() == "--verify-hooks" &&
                 hookTest.vars.at("DIRTTOWN_VR_DIAGNOSTIC") == "1",
             "suspended hook verification plan");
+    auto offline = c;
+    offline.runtime = text(root / "absent-runtime.json");
+    require(!makePlan(offline, dirs, "core-test").command.empty(),
+            "offline tests must not load a configured headset runtime");
+    rejects(
+        [&] {
+            makePlan(offline, dirs, "launch", false, full);
+        },
+        "game launch must validate the configured headset runtime");
     fs::remove(dirs.binaries / "dirttown-vr.dll");
     rejects(
         [&] {

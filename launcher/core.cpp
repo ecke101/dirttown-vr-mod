@@ -312,6 +312,9 @@ Environment runtimeEnvironment(const Config& config, const Paths& dirs, Environm
 #endif
     return vars;
 }
+static bool usesHeadset(const std::string& command) {
+    return command == "launch" || command == "probe";
+}
 Plan makePlan(const Config& config, const Paths& dirs, const std::string& command, bool diagnostic,
               std::optional<dtvr::GameEdition> edition) {
     config.validate();
@@ -320,7 +323,8 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
     if (game && !edition)
         edition = validateGame(config);
     Plan p;
-    p.vars = hookTest ? environment() : runtimeEnvironment(config, dirs);
+    // Proton can wait for WiVRn during startup even if the test never calls OpenXR.
+    p.vars = usesHeadset(command) ? runtimeEnvironment(config, dirs) : environment();
     const auto exe = game                     ? "vr-launch.exe"
                      : command == "probe"     ? "vr-probe.exe"
                      : command == "gpu-test"  ? "temporal-test.exe"
@@ -375,8 +379,7 @@ int run(const Config& config, const Paths& dirs, const std::string& command, boo
     if (gameRunning())
         throw std::runtime_error("Quit Dirt Town before launching a game or GPU/headset test.");
     auto plan = makePlan(config, dirs, command, diagnostic);
-    if (!diagnostic && command != "gpu-test" && command != "core-test" && command != "eye-test" &&
-        command != "hook-test")
+    if (!diagnostic && usesHeadset(command))
         std::cout << inspectRuntime(dirs, plan.vars).dump(2) << std::endl;
     Process child;
     auto log = dirs.logs / (command == "launch" ? "launch.log" : "test.log");
