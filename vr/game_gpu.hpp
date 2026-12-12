@@ -159,6 +159,9 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     void showEyeDistance(float distance) {
         hud.show(distance);
     }
+    void showHorizonLock(bool on) {
+        hud.showHorizonLock(on);
+    }
     void showNoTasks() {
         hud.show(std::nullopt);
     }

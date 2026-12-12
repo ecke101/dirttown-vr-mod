@@ -8,7 +8,8 @@ class GtkApp {
     GtkWidget *window = nullptr, *game = nullptr, *proton = nullptr, *runtime = nullptr,
               *scale = nullptr, *graphics = nullptr;
     GtkWidget *controllers = nullptr, *taa = nullptr, *status = nullptr, *resolution = nullptr;
-    GtkWidget *alternateEyes = nullptr, *dynamicResolution = nullptr, *foveation = nullptr;
+    GtkWidget *alternateEyes = nullptr, *dynamicResolution = nullptr, *foveation = nullptr,
+              *horizonLock = nullptr;
     GtkWidget *statusBox = nullptr, *errorActions = nullptr, *launch = nullptr;
     GtkWidget *advanced = nullptr, *diagnostics = nullptr;
     bool failed = false;
@@ -39,6 +40,7 @@ class GtkApp {
         c.graphics = id ? id : "auto";
         c.controllers = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(controllers));
         c.antialiasing = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(taa));
+        c.horizonLock = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(horizonLock));
         c.alternateEyes = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(alternateEyes));
         c.dynamicResolution = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(dynamicResolution));
         const char* foveationId = gtk_combo_box_get_active_id(GTK_COMBO_BOX(foveation));
@@ -318,6 +320,12 @@ class GtkApp {
             "Optional temporal antialiasing smooths edges. Off by default; F11 toggles it in game.");
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(taa), config.antialiasing);
         gtk_box_pack_start(GTK_BOX(row), taa, FALSE, FALSE, 0);
+        horizonLock = gtk_check_button_new_with_label("Lock horizon");
+        gtk_widget_set_tooltip_text(
+            horizonLock,
+            "Keep the horizon level with the real world instead of tilting with the vehicle.");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(horizonLock), config.horizonLock);
+        gtk_box_pack_start(GTK_BOX(row), horizonLock, FALSE, FALSE, 0);
         advanced = gtk_expander_new("Advanced setup");
         gtk_box_pack_start(GTK_BOX(box), advanced, FALSE, FALSE, 0);
         auto advancedBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -376,7 +384,7 @@ class GtkApp {
         gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
         auto shortcuts = label("");
         gtk_label_set_markup(GTK_LABEL(shortcuts),
-                             "<b>F9</b> Recenter   <b>F10</b> VR on/off   <b>F11</b> Antialiasing");
+                             "<b>F8</b> Horizon lock   <b>F9</b> Recenter   <b>F10</b> VR on/off   <b>F11</b> Antialiasing");
         style(shortcuts, "footnote");
         gtk_box_pack_start(GTK_BOX(row), shortcuts, TRUE, TRUE, 0);
         auto version = label("v" DTVR_VERSION);

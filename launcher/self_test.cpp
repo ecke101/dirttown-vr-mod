@@ -39,6 +39,8 @@ void selfTest() {
             "antialiasing defaults off");
     require(Config::fromJson({{"antialiasing", true}}).antialiasing,
             "explicit antialiasing opt-in preserved");
+    require(!c.horizonLock && Config::fromJson({{"horizon_lock", true}}).horizonLock,
+            "horizon lock defaults off and preserves opt-in");
     c.game = text(root / "Steam Library/steamapps/common/Dirt Town Demo");
     c.scale = 1;
     c.controllers = false;
@@ -130,6 +132,7 @@ void selfTest() {
             "locale-independent injected scale");
     require(plan.vars.at("DIRTTOWN_VR_CONTROLLERS") == "0" &&
                 plan.vars.at("DIRTTOWN_VR_TAA") == "0" &&
+                plan.vars.at("DIRTTOWN_VR_HORIZON_LOCK") == "0" &&
                 plan.vars.at("DIRTTOWN_VR_GRAPHICS") == "d3d11",
             "per-launch settings");
 #ifdef _WIN32

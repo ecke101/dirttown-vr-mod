@@ -33,6 +33,8 @@
 #include "game_ui.hpp"
 #include "xr_input.hpp"
 #include "sdl_virtual_pad.hpp"
+#include "horizon_lock.hpp"
+#include "look_input.hpp"
 
 // Resolve the loaded executable before creating any trampolines.
 namespace {
@@ -134,6 +136,11 @@ uint64_t anchorEntity = 0;
 dtvr::VrHotkeys hotkeys;
 bool antialiasing = false;
 bool alternateEyes = false, autoResolution = false;
+// F8 toggles this on the frame thread while the renderer reads it.
+std::atomic<bool> horizonLock{false};
+bool horizonActive = false, f8Down = false;
+dtvr::HorizonOffset horizon;
+dtvr::LookInputMonitor lookInput;
 dtvr::EyeSchedule eyeSchedule;
 dtvr::DynamicResolution dynamicResolution;
 thread_local unsigned updatedEyes = 0;
@@ -193,24 +200,31 @@ struct ControlContext {
     bool onFoot = false, seated = false, dozer = false, loader = false, gradeHold = false,
          tiltLocked = false;
 };
-ControlContext controlContext(void* world) {
-    ControlContext context;
+void* playerMachine(void* world) {
     const auto& layout = gameBuild.layout;
     // The full game's two fields start on a four-byte boundary.
     const auto index = at<int32_t>(world, layout.playerEntity);
     if (index < 0 || at<uint32_t>(world, layout.playerEntity + 4) != 2)
-        return context;
+        return nullptr;
     auto* begin = at<void**>(world, layout.machines);
     auto* end = at<void**>(world, layout.machines + 8);
     const uintptr_t first = (uintptr_t)begin, last = (uintptr_t)end;
     if (!first || last < first || static_cast<uint32_t>(index) >= (last - first) / sizeof(void*))
-        return context;
-    void* machine = begin[index];
+        return nullptr;
+    return begin[index];
+}
+bool playerOnFoot(void* world) {
+    // Walking avatars also live in the machine array.
+    return playerMachine(world) &&
+           reinterpret_cast<bool (*)(void*)>(base + gameBuild.onFoot)(world);
+}
+ControlContext controlContext(void* world) {
+    ControlContext context;
+    const auto& layout = gameBuild.layout;
+    void* machine = playerMachine(world);
     if (!machine)
         return context;
-    // Walking avatars also live in the machine array.
-    auto onFoot = reinterpret_cast<bool (*)(void*)>(base + gameBuild.onFoot);
-    context.onFoot = onFoot(world);
+    context.onFoot = playerOnFoot(world);
     context.seated = !context.onFoot;
     auto findLoader = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild.findLoader);
     if (at<void*>(world, layout.loaderCollection) &&
@@ -431,6 +445,18 @@ bool beginGameFrame(void* cmd) {
         eyeSchedule.invalidate();
         log("Temporal antialiasing enabled: %d", antialiasing);
     }
+    const bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+    if (f8 && !f8Down) {
+        const bool on = !horizonLock;
+        if (on && !lookInput.start())
+            log("Horizon lock: mouse look listener unavailable");
+        horizonLock = on;
+        transfer->resetHistory();
+        eyeSchedule.invalidate();
+        transfer->showHorizonLock(on);
+        log("Horizon lock: %s (F8)", on ? "on" : "off");
+    }
+    f8Down = f8;
     if (keys.showEyeDistance) {
         transfer->showEyeDistance(hotkeys.eyeDistance());
         if (keys.eyeDistanceChanged) {
@@ -956,6 +982,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     std::memcpy(&entity, static_cast<const char*>(world) + layout.playerEntity, sizeof(entity));
     if (anchorWorld != world || anchorEntity != entity) {
         xr->trackingOrigin.reset();
+        horizon.reset();
         anchorWorld = world;
         anchorEntity = entity;
     }
@@ -988,9 +1015,27 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
     }
     updatedEyes = eyeSchedule.select(alternateEyes);
     xr->acquire(updatedEyes);
-    const auto& anchor = origin.pose;
     const auto& source = *static_cast<const GameCamera*>(camera);
-    const auto gameRotation = gameOrientation(source.yaw, source.pitch);
+    // Horizon lock removes the pitch a vehicle adds to the game camera but keeps
+    // look input. Recentering uses the head's heading only, so a tilted head at
+    // recenter time cannot tilt the world either.
+    auto anchor = origin.pose;
+    float pitch = source.pitch;
+    const bool locked = horizonLock;
+    if (locked && !horizonActive)
+        horizon.reset(); // Turned on with F8: start from the current game camera.
+    horizonActive = locked;
+    if (locked) {
+        anchor.orientation = levelHeading(anchor.orientation);
+        // Old builds move the dozer blade with LB + right stick; that is not looking.
+        const auto pad = virtualPad.snapshot();
+        const bool vrLook = (pad.axes[2] || pad.axes[3]) && !pad.buttons[9];
+        pitch = horizon.update(source.pitch, lookInput.looking(vrLook), !playerOnFoot(world));
+        if (xr->frameCount % 600 == 1)
+            log("Horizon lock: game pitch %.1f deg, vehicle pitch removed %.1f deg",
+                source.pitch * 57.2957795f, horizon.vehiclePitch() * 57.2957795f);
+    }
+    const auto gameRotation = gameOrientation(source.yaw, pitch);
     const auto gaze = foveationAvailable && controllers ? controllers->locateGaze() : std::nullopt;
     for (unsigned i = 0; i < 2; ++i) {
         if (!(updatedEyes & (1u << i)))
@@ -1196,6 +1241,11 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     autoResolution =
         GetEnvironmentVariableA("DIRTTOWN_VR_DYNAMIC_RESOLUTION", setting, sizeof(setting)) &&
         std::strcmp(setting, "1") == 0;
+    horizonLock = GetEnvironmentVariableA("DIRTTOWN_VR_HORIZON_LOCK", setting, sizeof(setting)) &&
+                  std::strcmp(setting, "1") == 0;
+    if (horizonLock && !lookInput.start())
+        log("Horizon lock: mouse look listener unavailable; VR and gamepad sticks still adjust pitch");
+    log("Horizon lock: %s", horizonLock ? "on (vehicle pitch ignored, look input kept)" : "off");
     if (GetEnvironmentVariableA("DIRTTOWN_VR_FOVEATION", setting, sizeof(setting))) {
         if (std::strcmp(setting, "fixed") == 0)
             foveationMode = FoveationMode::fixed;

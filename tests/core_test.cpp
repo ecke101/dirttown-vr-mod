@@ -5,6 +5,7 @@
 #include "headset_hud.hpp"
 #include "headset_ui.hpp"
 #include "game_ui.hpp"
+#include "horizon_lock.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -278,6 +279,88 @@ void verifyTrackingOrigin() {
     require(!origin.update(head, trackedEyes, 45), "Invalid origin orientation accepted");
 }
 
+void verifyHorizonLock() {
+    using namespace dtvr;
+    auto axis = [](float x, float y, float z, float angle) {
+        return XrQuaternionf{x * std::sin(angle / 2), y * std::sin(angle / 2),
+                             z * std::sin(angle / 2), std::cos(angle / 2)};
+    };
+    auto same = [](XrVector3f a, XrVector3f b) {
+        return std::abs(a.x - b.x) < 1e-4f && std::abs(a.y - b.y) < 1e-4f &&
+               std::abs(a.z - b.z) < 1e-4f;
+    };
+    for (float yaw : {-3.f, -1.2f, 0.f, .4f, 2.5f})
+        for (float pitch : {-1.5707963f, -1.1f, -.3f, 0.f, .5f, 1.5707963f})
+            for (float roll : {-.6f, 0.f, .35f}) {
+                // Looking straight up or down, roll and yaw are the same rotation.
+                if (std::abs(pitch) > 1.57f && roll != 0)
+                    continue;
+                const auto head = product(product(axis(0, 1, 0, yaw), axis(1, 0, 0, pitch)),
+                                          axis(0, 0, 1, roll));
+                const auto level = levelHeading(head);
+                require(level.x == 0 && level.z == 0 &&
+                            same(rotate(level, {0, 0, -1}), rotate(axis(0, 1, 0, yaw), {0, 0, -1})),
+                        "Horizon lock must keep only the recentered head heading");
+            }
+    // The vehicle pitches, and the head was tilted at recenter. With horizon lock
+    // the rendered world up must still match the real head tilt exactly.
+    const XrPosef anchor{product(product(axis(0, 1, 0, .7f), axis(1, 0, 0, -.4f)),
+                                 axis(0, 0, 1, .25f)),
+                         {0, 1.6f, 0}};
+    XrPosef levelAnchor = anchor;
+    levelAnchor.orientation = levelHeading(anchor.orientation);
+    for (float vehiclePitch : {-.5f, 0.f, .3f})
+        for (float headPitch : {-.8f, 0.f, .6f}) {
+            const XrPosef eye{product(axis(0, 1, 0, -.2f), axis(1, 0, 0, headPitch)),
+                              {.03f, 1.6f, -.1f}};
+            const auto locked = relativeEyePose(gameOrientation(1.1f, 0), levelAnchor, eye);
+            require(std::abs(rotate(locked.orientation, {0, 1, 0}).y -
+                             rotate(eye.orientation, {0, 1, 0}).y) < 1e-4f &&
+                        std::abs(rotate(locked.orientation, {0, 0, -1}).y -
+                                 rotate(eye.orientation, {0, 0, -1}).y) < 1e-4f,
+                    "Horizon lock let vehicle pitch or recenter tilt reach the headset");
+            const auto unlocked =
+                relativeEyePose(gameOrientation(1.1f, vehiclePitch), anchor, anchor);
+            require(same(rotate(unlocked.orientation, {0, 0, -1}),
+                         rotate(gameOrientation(1.1f, vehiclePitch), {0, 0, -1})),
+                    "Default mode must keep following the game camera");
+        }
+}
+void verifyHorizonOffset() {
+    using namespace dtvr;
+    auto close = [](float a, float b) {
+        return std::abs(a - b) < 1e-5f;
+    };
+    HorizonOffset horizon;
+    // On foot there is no vehicle pitch: follow the game's full look range.
+    require(close(horizon.update(.3f, false, false), .3f) &&
+                close(horizon.update(1.4f, false, false), 1.4f),
+            "On foot, horizon lock must follow the game camera pitch");
+    // Entering a vehicle starts from the game's camera pitch.
+    horizon.reset();
+    require(close(horizon.update(.2f, false, true), .2f),
+            "Entering a vehicle must start from the game camera");
+    float game = .2f;
+    for (int i = 0; i < 10; ++i) // The vehicle climbs a slope, a little per frame.
+        require(close(horizon.update(game += .03f, false, true), .2f),
+                "Vehicle pitch without look input tilted the horizon");
+    require(close(horizon.vehiclePitch(), .3f), "Vehicle pitch was not tracked");
+    require(close(horizon.update(game += .05f, true, true), .25f),
+            "Look input did not tilt the view");
+    require(close(horizon.update(game -= .03f, false, true), .25f),
+            "The look angle did not stay put while the vehicle pitched");
+    require(close(horizon.update(game -= .5f, false, true), -.25f),
+            "A camera cut must follow the game camera");
+    for (int i = 0; i < 100; ++i)
+        horizon.update(game += .05f, false, true);
+    require(close(horizon.vehiclePitch(), HorizonOffset::maxVehiclePitch),
+            "Removed vehicle pitch was not bounded");
+    const float before = horizon.pitch();
+    horizon.update(std::numeric_limits<float>::quiet_NaN(), true, true);
+    require(close(horizon.pitch(), before), "A non-finite game pitch changed the horizon");
+    require(close(horizon.update(game, false, false), std::min(game, HorizonOffset::limit)),
+            "Leaving a vehicle must drop the removed vehicle pitch");
+}
 void verifyEyeDistance() {
     using namespace dtvr;
     VrHotkeys keys;
@@ -358,6 +441,9 @@ void verifyEyeDistance() {
     require(label != other && label[0] == (label[0] & 0x00ffffff) &&
                 (label[(hudHeight / 2) * hudWidth + hudWidth / 2] >> 24) == 235,
             "Headset scale label did not render its value and rounded panel");
+    require(headsetNoticeImage({}, {}, true) != headsetNoticeImage({}, {}, false) &&
+                headsetNoticeImage({}, {}, true) != headsetNoticeImage({}),
+            "Horizon lock label did not render its state");
     unsigned letters = 0;
     for (auto pixel : label)
         letters += (pixel & 255) > 100;
@@ -372,6 +458,8 @@ int main() {
         verifyTrackingOrigin();
         verifyRenderPerformance();
         verifyEyeDistance();
+        verifyHorizonLock();
+        verifyHorizonOffset();
         verifyHeadsetUi();
         verifyToolBelt();
         std::puts(

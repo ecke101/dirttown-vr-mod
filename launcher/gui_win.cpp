@@ -19,7 +19,8 @@ class WindowsApp {
     GuiModel model;
     HWND window = nullptr, game = nullptr, runtime = nullptr, scale = nullptr, graphics = nullptr,
          controllers = nullptr, taa = nullptr, status = nullptr, resolution = nullptr;
-    HWND alternateEyes = nullptr, dynamicResolution = nullptr, foveation = nullptr;
+    HWND alternateEyes = nullptr, dynamicResolution = nullptr, foveation = nullptr,
+         horizonLock = nullptr;
     HFONT font = nullptr, titleFont = nullptr, launchFont = nullptr;
     HBRUSH background = CreateSolidBrush(RGB(247, 248, 246));
     HWND launch = nullptr, advancedToggle = nullptr, diagnosticsToggle = nullptr, updates = nullptr;
@@ -231,6 +232,7 @@ class WindowsApp {
         c.graphics = backend >= 0 && backend < 3 ? backends[backend] : "auto";
         c.controllers = SendMessageW(controllers, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.antialiasing = SendMessageW(taa, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        c.horizonLock = SendMessageW(horizonLock, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.alternateEyes = SendMessageW(alternateEyes, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.dynamicResolution = SendMessageW(dynamicResolution, BM_GETCHECK, 0, 0) == BST_CHECKED;
         const char* modes[] = {"off", "fixed", "tracked"};
@@ -441,6 +443,9 @@ class WindowsApp {
         taa = add(L"BUTTON", L"Antialiasing (optional)", BS_AUTOCHECKBOX | WS_TABSTOP, 106, 280,
                   422, 250, 28);
         SendMessageW(taa, BM_SETCHECK, config.antialiasing ? BST_CHECKED : BST_UNCHECKED, 0);
+        horizonLock = add(L"BUTTON", L"Lock horizon", BS_AUTOCHECKBOX | WS_TABSTOP, 110, 540,
+                          422, 172, 28);
+        SendMessageW(horizonLock, BM_SETCHECK, config.horizonLock ? BST_CHECKED : BST_UNCHECKED, 0);
         advancedToggle = add(L"BUTTON", L">  Advanced setup", WS_TABSTOP, 208, 28, 478, 684, 36,
                              false, Main, true);
         add(L"STATIC", L"OpenXR runtime manifest (optional)", 0, 0, 28, 530, 680, 22, false,
@@ -487,7 +492,7 @@ class WindowsApp {
         add(L"STATIC",
             L"In the headset, point at the menu and press the trigger to select a site.\nUse the right stick to look around or control a dozer or loader implement.",
             0, 0, 28, 630, 684, 48, false, Diagnostics, true);
-        add(L"STATIC", L"F9  Recenter     F10  VR on/off     F11  Antialiasing", 0, 0, 28, 588, 530,
+        add(L"STATIC", L"F8  Horizon lock     F9  Recenter     F10  VR on/off     F11  Antialiasing", 0, 0, 28, 588, 530,
             24, false, Footer, true);
         add(L"BUTTON", L"Licences", WS_TABSTOP, 207, 614, 578, 98, 34, false, Footer, false, true);
         layout();
