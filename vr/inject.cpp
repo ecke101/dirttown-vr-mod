@@ -13,8 +13,12 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <algorithm>
+#include <initializer_list>
 #include <mutex>
+#include <set>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <io.h>
 #ifdef _MSC_VER
@@ -102,6 +106,8 @@ struct WindowFrame {
     unsigned width = 0, height = 0;
     bool overlay = false, captureInput = false, pauseMenu = false;
     std::optional<dtvr::UiCrop> taskCrop;
+    bool hud = false; // taskCrop holds the gameplay HUD, not the task card.
+    std::vector<dtvr::HudElement> hudElements;
 };
 struct UiDraw {
     void* data = nullptr;
@@ -612,14 +618,19 @@ struct GuiDrawLists {
     }
 };
 
-std::optional<dtvr::UiCrop> missionBounds(void* data, const GuiDrawLists& lists) {
+// Bounds of the visible geometry of the named ImGui windows, as a crop of the
+// UI. No names means every window and draw list.
+std::optional<dtvr::UiCrop> windowBounds(void* data, const GuiDrawLists& lists,
+                                         std::initializer_list<std::string_view> names = {}) {
     const auto origin = at<dtvr::UiPoint>(data, 0x20);
     const auto size = at<dtvr::UiPoint>(data, 0x28);
     if (size.x <= 0 || size.y <= 0)
         return {};
     dtvr::UiPoint low = size, high{};
     for (auto* list : lists) {
-        if (!GuiDrawLists::named(list, "mission"))
+        if (names.size() &&
+            std::none_of(names.begin(), names.end(),
+                         [&](std::string_view name) { return GuiDrawLists::named(list, name); }))
             continue;
         const auto vertices = at<int32_t>(list, 0x20);
         const auto* vtx = at<const char*>(list, 0x28);
@@ -647,6 +658,9 @@ std::optional<dtvr::UiCrop> missionBounds(void* data, const GuiDrawLists& lists)
     return dtvr::UiCrop{left / size.x, top / size.y, (right - left) / size.x,
                         (bottom - top) / size.y};
 }
+std::optional<dtvr::UiCrop> missionBounds(void* data, const GuiDrawLists& lists) {
+    return windowBounds(data, lists, {"mission"});
+}
 
 void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
     drawUiOriginal(data, cmd, pass, pipeline);
@@ -667,6 +681,33 @@ void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
         return;
     if (taskOpen && !tools && !windowFrame.captureInput)
         windowFrame.taskCrop = missionBounds(data, lists);
+    // Without a menu taking input, show the whole gameplay HUD: machine status,
+    // key hints, job tracker, and the action wheel, tool bar and prompts that
+    // the game draws on ImGui's foreground list. Each keeps its screen position.
+    if (!taskOpen && !tools && !windowFrame.captureInput) {
+        windowFrame.taskCrop = windowBounds(data, lists);
+        windowFrame.hudElements.clear();
+        // The foreground layer (wheel, tool bar, prompts) stays where the game
+        // draws it and goes first, so moved corner groups draw over its edges.
+        if (const auto wheel = windowBounds(data, lists, {"##Foreground"}))
+            windowFrame.hudElements.push_back({*wheel, true});
+        std::set<std::string_view> done{"##Foreground"};
+        for (auto* list : lists) {
+            const char* owner = list ? at<const char*>(list, 0xd8) : nullptr;
+            if (!owner)
+                continue;
+            // Child windows ("name/child") belong to their parent's area.
+            std::string_view name(owner, strnlen(owner, 96));
+            name = name.substr(0, name.find('/'));
+            if (!done.insert(name).second)
+                continue;
+            if (const auto area = windowBounds(data, lists, {name}))
+                windowFrame.hudElements.push_back({*area, false});
+        }
+        windowFrame.hud = !windowFrame.hudElements.empty();
+        if (!windowFrame.hud)
+            windowFrame.taskCrop.reset();
+    }
     if (!windowFrame.captureInput && !windowFrame.taskCrop)
         return;
     const float width = at<float>(data, 0x28) * at<float>(data, 0x30);
@@ -851,9 +892,14 @@ bool submitHook(void* cmd) {
                     if (desktop && !mainMenuPose)
                         mainMenuPose = dtvr::menuPanelPose(xr->head.pose, panelSettings.distance);
                     const XrPosef headLocked{{0, 0, 0, 1}, {0, 0, -panelSettings.distance}};
-                    panel = dtvr::panelLayout(desktop ? *mainMenuPose : headLocked, xr->panel,
-                                              (unsigned)desc.Width, desc.Height, desktop, task,
-                                              panelSettings.scale);
+                    panel = task && windowFrame.hud && !desktop
+                                ? dtvr::hudPanelLayout(
+                                      headLocked, xr->panel, (unsigned)desc.Width, desc.Height,
+                                      dtvr::arrangeHud(windowFrame.hudElements, panelSettings),
+                                      panelSettings.scale)
+                                : dtvr::panelLayout(desktop ? *mainMenuPose : headLocked,
+                                                    xr->panel, (unsigned)desc.Width, desc.Height,
+                                                    desktop, task, panelSettings.scale);
                     transfer->captureUi(commands, source);
                 }
             } catch (const std::exception& error) {
@@ -965,7 +1011,7 @@ bool submitHook(void* cmd) {
                         xr->frame.predictedDisplayPeriod / 1000000., antialiasing, showStereo,
                         panel   ? (windowFrame.pauseMenu ? "pause"
                                    : panel->desktop      ? "menu"
-                                   : task                ? "tasks"
+                                   : task                ? (windowFrame.hud ? "hud" : "tasks")
                                                          : "dialog")
                         : tools ? "tools"
                                 : "none");
@@ -1322,6 +1368,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     logFile = _wfopen((outputDirectory + L"inject.log").c_str(), L"w");
     panelSettings.distance = readPanelSetting(L"panel_distance", panelSettings.distance, .75f, 4.f);
     panelSettings.scale = readPanelSetting(L"panel_scale", panelSettings.scale, .5f, 2.f);
+    panelSettings.hudZoom = readPanelSetting(L"hud_zoom", panelSettings.hudZoom, 1.f, 3.f);
+    panelSettings.hudSpread = readPanelSetting(L"hud_spread", panelSettings.hudSpread, .3f, 1.f);
     base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     log("Dirt Town experimental renderer hook; base=%p", reinterpret_cast<void*>(base));
     char scaleText[64];

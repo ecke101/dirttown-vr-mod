@@ -1,6 +1,9 @@
 #pragma once
 #include "game_math.hpp"
+#include <algorithm>
+#include <array>
 #include <optional>
+#include <vector>
 
 namespace dtvr {
 struct UiPoint {
@@ -11,18 +14,100 @@ struct UiCrop {
     float x = 0, y = 0, width = 1, height = 1;
 };
 
+// One piece of the gameplay HUD: where it is on the game screen (source) and
+// where it is drawn (target, as a fraction of the panel). Both normalized.
+struct HudPiece {
+    UiCrop source, target;
+};
+
 struct PanelLayout {
     XrPosef pose;
     XrExtent2Df size;
     XrExtent2Di pixels;
     bool desktop;
     UiCrop crop;
+    std::vector<HudPiece> pieces; // When set, drawn instead of crop.
 };
 
 struct PanelSettings {
     float distance = 1.65f;
     float scale = 1.f;
+    float hudZoom = 1.3f;    // Enlarges HUD elements away from the centre.
+    float hudSpread = .65f;  // Pulls them toward the centre (1 = screen position).
 };
+
+struct HudElement {
+    UiCrop area;
+    bool fixed; // Keep exactly where the game draws it (the action wheel layer).
+};
+
+// The action wheel's part of the screen. Moved HUD groups never enter it, so
+// the wheel stays clear whether or not it is open.
+inline constexpr UiCrop hudKeepOut{1.f / 3, .2f, 1.f / 3, .6f};
+
+// Arrange HUD elements on the game screen for reading in VR. Elements in the
+// same ninth of the screen move together, so neighbours cannot overlap: each
+// group is enlarged by zoom about its centre, and that centre is pulled toward
+// the screen centre by spread, then pushed back out of hudKeepOut if needed.
+// The middle ninth and fixed elements stay put. Returns target areas on the
+// game screen (which may extend past its edges).
+inline std::vector<HudPiece> arrangeHud(const std::vector<HudElement>& elements,
+                                        const PanelSettings& settings = {}) {
+    auto cell = [](const UiCrop& a) {
+        const auto third = [](float v) { return std::clamp(int(v * 3), 0, 2); };
+        return third(a.y + a.height / 2) * 3 + third(a.x + a.width / 2);
+    };
+    std::array<UiCrop, 9> group{};
+    std::array<bool, 9> used{};
+    for (const auto& e : elements) {
+        if (e.fixed)
+            continue;
+        auto& g = group[cell(e.area)];
+        if (!used[cell(e.area)]) {
+            g = e.area;
+            used[cell(e.area)] = true;
+            continue;
+        }
+        const float right = std::max(g.x + g.width, e.area.x + e.area.width);
+        const float bottom = std::max(g.y + g.height, e.area.y + e.area.height);
+        g.x = std::min(g.x, e.area.x);
+        g.y = std::min(g.y, e.area.y);
+        g.width = right - g.x;
+        g.height = bottom - g.y;
+    }
+    std::vector<HudPiece> pieces;
+    for (const auto& e : elements) {
+        const int c = cell(e.area);
+        if (e.fixed || c == 4) {
+            pieces.push_back({e.area, e.area});
+            continue;
+        }
+        const auto& g = group[c];
+        const float gx = g.x + g.width / 2, gy = g.y + g.height / 2;
+        const float z = settings.hudZoom;
+        float tx = .5f + (gx - .5f) * settings.hudSpread, ty = .5f + (gy - .5f) * settings.hudSpread;
+        // Push the enlarged group out of the wheel's area: sideways for the left
+        // and right columns, up or down for the top and bottom middle.
+        const float halfW = g.width * z / 2, halfH = g.height * z / 2;
+        const auto& k = hudKeepOut;
+        const bool inside = tx - halfW < k.x + k.width && tx + halfW > k.x &&
+                            ty - halfH < k.y + k.height && ty + halfH > k.y;
+        if (inside) {
+            if (c % 3 == 0)
+                tx = k.x - halfW;
+            else if (c % 3 == 2)
+                tx = k.x + k.width + halfW;
+            else if (c < 3)
+                ty = k.y - halfH;
+            else
+                ty = k.y + k.height + halfH;
+        }
+        pieces.push_back({e.area,
+                          {tx + (e.area.x - gx) * z, ty + (e.area.y - gy) * z, e.area.width * z,
+                           e.area.height * z}});
+    }
+    return pieces;
+}
 
 inline constexpr float panelInset = .008f;
 
@@ -55,6 +140,42 @@ inline PanelLayout panelLayout(const XrPosef& pose, const Eye& target, unsigned 
              std::max(1, (int)std::lround(pixelsWide / aspect))},
             desktop,
             crop};
+}
+
+// Gameplay HUD on a head-locked virtual screen 2 m wide at the panel position.
+// Pieces come from arrangeHud; the panel covers exactly their target areas.
+inline PanelLayout hudPanelLayout(const XrPosef& center, const Eye& target, unsigned width,
+                                  unsigned height, std::vector<HudPiece> pieces,
+                                  float scale = PanelSettings{}.scale) {
+    UiCrop area{1, 1, 0, 0};
+    float right = 0, bottom = 0;
+    for (const auto& p : pieces) {
+        area.x = std::min(area.x, p.target.x);
+        area.y = std::min(area.y, p.target.y);
+        right = std::max(right, p.target.x + p.target.width);
+        bottom = std::max(bottom, p.target.y + p.target.height);
+    }
+    area.width = std::max(right - area.x, 1e-4f);
+    area.height = std::max(bottom - area.y, 1e-4f);
+    for (auto& p : pieces)
+        p.target = {(p.target.x - area.x) / area.width, (p.target.y - area.y) / area.height,
+                    p.target.width / area.width, p.target.height / area.height};
+    const float screenWidth = 2.f * scale, screenHeight = screenWidth * height / width;
+    XrPosef pose = center;
+    const auto offset = rotate(center.orientation,
+                               {(area.x + area.width / 2 - .5f) * screenWidth,
+                                (.5f - area.y - area.height / 2) * screenHeight, 0});
+    pose.position = {pose.position.x + offset.x, pose.position.y + offset.y,
+                     pose.position.z + offset.z};
+    const float aspect = width * area.width / (height * area.height);
+    const float pixelsWide = std::min<float>(target.width, target.height * aspect);
+    return {pose,
+            {area.width * screenWidth, area.height * screenHeight},
+            {std::max(1, (int)std::lround(pixelsWide)),
+             std::max(1, (int)std::lround(pixelsWide / aspect))},
+            false,
+            area,
+            std::move(pieces)};
 }
 
 inline std::optional<UiPoint> hitPanel(const XrPosef& ray, const PanelLayout& panel) {
