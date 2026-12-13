@@ -8,6 +8,7 @@
 #include "game_ui.hpp"
 #include "horizon_lock.hpp"
 #include "look_input.hpp"
+#include "game_tuning.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -640,6 +641,51 @@ void verifyEyeDistance() {
         letters += (pixel & 255) > 100;
     require(letters > 200, "Headset scale label has no readable text");
 }
+void verifyGameTuning() {
+    using namespace dtvr;
+    // Synthetic image: tuning names, then the game's registration pattern
+    // "lea rdx, [rip+name]; mov rcx, rbp; call reader" for each name.
+    std::string image(0x400, '\xcc');
+    const char* names[] = {"cab.pitch_deg", "cab.follow_share", "cab.follow_smooth",
+                           "seat_hz",       "seat_damping",     "seat_travel"};
+    std::vector<size_t> strings;
+    size_t at = 0x300;
+    for (auto name : names) {
+        image[at++] = '\0';
+        strings.push_back(at);
+        image.replace(at, std::strlen(name) + 1, std::string(name) + '\0');
+        at += std::strlen(name) + 1;
+    }
+    auto emit = [&](size_t code, size_t string, size_t reader) {
+        const int32_t disp = int32_t(string - (code + 7));
+        const int32_t rel = int32_t(reader - (code + 10 + 5));
+        image.replace(code, 3, "\x48\x8d\x15");
+        std::memcpy(&image[code + 3], &disp, 4);
+        image.replace(code + 7, 3, "\x48\x89\xe9");
+        image[code + 10] = '\xe8';
+        std::memcpy(&image[code + 11], &rel, 4);
+    };
+    for (size_t i = 0; i < 6; ++i)
+        emit(0x100 + i * 0x20, strings[i], i < 3 ? 0x40 : 0x60);
+    const auto reader = findTunableReader(image);
+    require(reader && *reader == 0x40, "Tuning reader was not found from its call sites");
+    const auto table = findTableReader(image);
+    require(table && *table == 0x60, "Machine data reader was not found from its call sites");
+    emit(0x120, strings[1], 0x80);
+    require(!findTunableReader(image), "Inconsistent tuning reader calls were accepted");
+    require(!findTunableReader(std::string(0x400, '\0')), "Tuning reader found without names");
+
+    std::vector<std::string> rejected;
+    const auto tuning = parseTuning(
+        "cab.follow_share = 1\n; comment\n\ncab.follow_smooth=0.05\r\nbad line\nchase.floor=abc\n"
+        "Cab.Upper=1\nseat_travel = 0\n_bad=1\n",
+        &rejected);
+    require(tuning.size() == 3 && tuning[0].name == "cab.follow_share" && tuning[0].value == 1 &&
+                tuning[1].name == "cab.follow_smooth" && std::abs(tuning[1].value - .05f) < 1e-6f &&
+                tuning[2].name == "seat_travel" && tuning[2].value == 0,
+            "Tuning overrides were not parsed");
+    require(rejected.size() == 4, "Invalid tuning lines were not rejected");
+}
 } // namespace
 
 int main() {
@@ -653,6 +699,7 @@ int main() {
         verifyEyeDistance();
         verifyHorizonLock();
         verifyHorizonOffset();
+        verifyGameTuning();
         verifyHeadsetUi();
         verifyToolBelt();
         std::puts(

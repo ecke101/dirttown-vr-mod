@@ -63,6 +63,13 @@ while the game window has focus. The setting is off by default and takes
 effect on launch; press **F8** in game to switch it on or off. Use
 ``--horizon-lock`` or ``--no-horizon-lock`` to override it for one launch.
 
+Driver seats ride on a spring, and the cab view rides the seat, so the view
+bounces gently up and down while driving. **Disable seat travel** (under
+**Display & controls**) holds the seat still, so the view stays fixed to the
+cab while the vehicle itself still moves and tilts. It works with or without
+horizon lock, is off by default and takes effect on launch. Use
+``--disable-seat-travel`` or ``--seat-travel`` to override it for one launch.
+
 Controls
 --------
 
@@ -126,6 +133,14 @@ when tracking input becomes inactive, VR loses focus, or updates go stale.
 The ``[headset_ui]`` section adjusts the main menu, dialogs and task card.
 ``panel_distance`` sets the distance in metres (0.75–4.0, default 1.65).
 ``panel_scale`` multiplies the panel size (0.5–2.0, default 1.0). Changes
+take effect on the next launch.
+
+The ``[game_tuning]`` section overrides the game's own camera and machine
+values as they load, one ``name = number`` per line. Dotted names change camera
+tuning, such as ``cab.follow_share``; plain names change a field in every
+machine's data, such as ``seat_travel``. ``inject.log`` lists the camera values
+and seat values the game loads, and each override it applies. A
+``seat_travel`` line here takes precedence over **Disable seat travel**. Changes
 take effect on the next launch.
 
 Command line

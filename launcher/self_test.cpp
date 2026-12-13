@@ -41,6 +41,8 @@ void selfTest() {
             "explicit antialiasing opt-in preserved");
     require(!c.horizonLock && Config::fromJson({{"horizon_lock", true}}).horizonLock,
             "horizon lock defaults off and preserves opt-in");
+    require(!c.disableSeatTravel && Config::fromJson({{"disable_seat_travel", true}}).disableSeatTravel,
+            "seat travel setting defaults off and preserves opt-in");
     c.game = text(root / "Steam Library/steamapps/common/Dirt Town Demo");
     c.scale = 1;
     c.controllers = false;
@@ -133,6 +135,7 @@ void selfTest() {
     require(plan.vars.at("DIRTTOWN_VR_CONTROLLERS") == "0" &&
                 plan.vars.at("DIRTTOWN_VR_TAA") == "0" &&
                 plan.vars.at("DIRTTOWN_VR_HORIZON_LOCK") == "0" &&
+                plan.vars.at("DIRTTOWN_VR_DISABLE_SEAT_TRAVEL") == "0" &&
                 plan.vars.at("DIRTTOWN_VR_GRAPHICS") == "d3d11",
             "per-launch settings");
 #ifdef _WIN32

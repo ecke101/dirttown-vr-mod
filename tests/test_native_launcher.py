@@ -77,6 +77,9 @@ class NativeLauncherTests(unittest.TestCase):
         self.assertFalse(settings['horizon_lock'])
         self.assertTrue(self.call('prepare', '--horizon-lock')['settings']['horizon_lock'])
         self.assertFalse(self.call('prepare', '--no-horizon-lock')['settings']['horizon_lock'])
+        self.assertFalse(settings['disable_seat_travel'])
+        self.assertTrue(self.call('prepare', '--disable-seat-travel')['settings']['disable_seat_travel'])
+        self.assertFalse(self.call('prepare', '--seat-travel')['settings']['disable_seat_travel'])
         invalid = self.call('prepare', '--foveation', 'invalid', success=False)
         self.assertIn('Foveation must be off, fixed or tracked', invalid['error'])
 
