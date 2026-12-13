@@ -125,6 +125,57 @@ void verifyHeadsetUi() {
     Eye target;
     target.width = 2560;
     target.height = 1600;
+    // Gameplay HUD: the wheel layer keeps its place on the line of sight.
+    const XrPosef locked{{0, 0, 0, 1}, {0, 0, -1.65f}};
+    const auto wheel = hudPanelLayout(locked, target, 3840, 2160,
+                                      arrangeHud({{{.36f, .25f, .28f, .5f}, true}}));
+    require(std::abs(wheel.pose.position.x) < 1e-4f && std::abs(wheel.pose.position.y) < 1e-4f &&
+                wheel.pose.position.z == -1.65f && std::abs(wheel.size.width - .56f) < 1e-4f &&
+                std::abs(wheel.size.height - .5625f) < 1e-4f && !wheel.desktop &&
+                wheel.pieces.size() == 1,
+            "A centred HUD element moved off the line of sight");
+    // Corner elements, as the full game draws them, are enlarged and pulled
+    // inward as groups without overlapping each other or the prompt bar.
+    const std::vector<HudElement> hud{{{.38f, .91f, .24f, .07f}, true},   // prompts
+                                      {{.79f, 0, .21f, .24f}, false},     // job tracker
+                                      {{.86f, .73f, .14f, .27f}, false},  // levers
+                                      {{.91f, .94f, .09f, .06f}, false},  // balance
+                                      {{0, .85f, .10f, .15f}, false},     // machine
+                                      {{0, 0, .10f, .06f}, false}};       // dump
+    const auto arranged = arrangeHud(hud);
+    require(arranged.size() == hud.size(), "HUD elements were dropped");
+    auto center = [](const UiCrop& a) { return UiPoint{a.x + a.width / 2, a.y + a.height / 2}; };
+    auto overlap = [](const UiCrop& a, const UiCrop& b) {
+        return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height &&
+               b.y < a.y + a.height;
+    };
+    require(arranged[0].target.x == hud[0].area.x && arranged[0].target.y == hud[0].area.y &&
+                arranged[0].target.width == hud[0].area.width,
+            "The fixed HUD layer moved");
+    for (size_t i = 1; i < arranged.size(); ++i) {
+        const auto from = center(arranged[i].source), to = center(arranged[i].target);
+        require(std::abs(to.x - .5f) <= std::abs(from.x - .5f) + 1e-4f &&
+                    std::abs(to.y - .5f) <= std::abs(from.y - .5f) + 1e-4f &&
+                    std::abs(arranged[i].target.width -
+                             arranged[i].source.width * PanelSettings{}.hudZoom) < 1e-4f &&
+                    !overlap(arranged[i].target, hudKeepOut),
+                "A corner HUD element was not enlarged, pulled inward and kept off the wheel");
+    }
+    // Levers and balance share a corner: their relative layout scales together.
+    require(std::abs((arranged[3].target.x - arranged[2].target.x) -
+                     (hud[3].area.x - hud[2].area.x) * PanelSettings{}.hudZoom) < 1e-4f,
+            "A HUD corner group lost its internal layout");
+    const size_t groups[] = {0, 1, 2, 2, 3, 4}; // Same-corner pieces may touch.
+    for (size_t i = 0; i < arranged.size(); ++i)
+        for (size_t j = i + 1; j < arranged.size(); ++j)
+            require(groups[i] == groups[j] || !overlap(arranged[i].target, arranged[j].target),
+                    "Rearranged HUD elements overlap");
+    const auto full = hudPanelLayout(locked, target, 3840, 2160, arranged);
+    for (const auto& piece : full.pieces)
+        require(piece.target.x >= -1e-4f && piece.target.y >= -1e-4f &&
+                    piece.target.x + piece.target.width <= 1 + 1e-4f &&
+                    piece.target.y + piece.target.height <= 1 + 1e-4f,
+                "A HUD piece falls outside its panel");
     const auto panel = panelLayout(menuPanelPose(head), target, 3840, 2160, true);
     require(panel.pixels.width == 2560 && panel.pixels.height == 1440,
             "The menu panel changed the window aspect ratio");
