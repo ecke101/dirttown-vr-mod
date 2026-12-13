@@ -29,7 +29,8 @@ int main(const std::vector<std::string>& args) {
                        "  --game FOLDER --proton FILE --runtime MANIFEST --resolution-scale 0.25-1.5\n"
                        "  --graphics auto|d3d12|d3d11 --no-controllers --no-taa --diagnostic\n"
                        "  --alternate-eyes|--both-eyes --dynamic-resolution|--fixed-resolution\n"
-                       "  --foveation off|fixed|tracked --horizon-lock|--no-horizon-lock\n";
+                       "  --foveation off|fixed|tracked --horizon-lock|--no-horizon-lock\n"
+                       "  --disable-seat-travel|--seat-travel\n";
                 return 0;
             }
             if (a == "--game")
@@ -55,6 +56,8 @@ int main(const std::vector<std::string>& args) {
                 overrides["dynamic_resolution"] = a == "--dynamic-resolution";
             else if (a == "--horizon-lock" || a == "--no-horizon-lock")
                 overrides["horizon_lock"] = a == "--horizon-lock";
+            else if (a == "--disable-seat-travel" || a == "--seat-travel")
+                overrides["disable_seat_travel"] = a == "--disable-seat-travel";
             else if (a == "--no-controllers")
                 overrides["controllers"] = false;
             else if (a == "--no-taa")

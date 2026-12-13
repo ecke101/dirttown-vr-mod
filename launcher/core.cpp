@@ -58,6 +58,7 @@ Json Config::json() const {
             {"alternate_eyes", alternateEyes},
             {"dynamic_resolution", dynamicResolution},
             {"horizon_lock", horizonLock},
+            {"disable_seat_travel", disableSeatTravel},
             {"foveation", foveation}};
 }
 std::string Config::scaleArgument() const {
@@ -77,6 +78,7 @@ Config Config::fromJson(const Json& j) {
     c.alternateEyes = j.value("alternate_eyes", c.alternateEyes);
     c.dynamicResolution = j.value("dynamic_resolution", c.dynamicResolution);
     c.horizonLock = j.value("horizon_lock", c.horizonLock);
+    c.disableSeatTravel = j.value("disable_seat_travel", c.disableSeatTravel);
     c.foveation = j.value("foveation", c.foveation);
     c.validate();
     return c;
@@ -341,6 +343,7 @@ Plan makePlan(const Config& config, const Paths& dirs, const std::string& comman
     p.vars["DIRTTOWN_VR_ALTERNATE_EYES"] = config.alternateEyes ? "1" : "0";
     p.vars["DIRTTOWN_VR_DYNAMIC_RESOLUTION"] = config.dynamicResolution ? "1" : "0";
     p.vars["DIRTTOWN_VR_HORIZON_LOCK"] = config.horizonLock ? "1" : "0";
+    p.vars["DIRTTOWN_VR_DISABLE_SEAT_TRAVEL"] = config.disableSeatTravel ? "1" : "0";
     p.vars["DIRTTOWN_VR_FOVEATION"] = config.foveation;
     p.vars["DIRTTOWN_VR_GRAPHICS"] = config.graphics;
     p.vars["SteamAppId"] = p.vars["SteamGameId"] = game ? dtvr::steamAppId(*edition) : "0";

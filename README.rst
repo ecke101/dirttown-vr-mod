@@ -29,6 +29,7 @@ needed.
 
 The launcher remembers your preferences. If the view tilting with the vehicle
 makes you uncomfortable, tick **Lock horizon** to keep the horizon level.
+Tick **Disable seat travel** to stop the sprung driver seat bouncing the view.
 
 Key controls
 ------------

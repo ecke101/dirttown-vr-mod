@@ -35,6 +35,7 @@
 #include "sdl_virtual_pad.hpp"
 #include "horizon_lock.hpp"
 #include "look_input.hpp"
+#include "game_tuning.hpp"
 
 // Resolve the loaded executable before creating any trampolines.
 namespace {
@@ -1205,6 +1206,85 @@ bool install(uintptr_t rva, void* hook, void** original) {
     return status == MH_OK;
 }
 
+// Camera tuning overrides from controls.ini [game_tuning]. Written before the
+// hooks are enabled, then only read on the game's thread.
+std::vector<dtvr::TunableOverride> tuningOverrides;
+using TunableReader = void (*)(void*, const char*, float*);
+TunableReader tunableOriginal = nullptr;
+void tunableHook(void* table, const char* name, float* value) {
+    tunableOriginal(table, name, value);
+    if (!name || !value)
+        return;
+    const std::string_view key(name);
+    const bool camera = key.rfind("cab.", 0) == 0 || key.rfind("chase.", 0) == 0 ||
+                        key.rfind("camera.", 0) == 0;
+    for (const auto& tuning : tuningOverrides)
+        if (key == tuning.name) {
+            log("Game tuning %s: %.3f -> %.3f (%s)", name, *value, tuning.value, tuning.source);
+            *value = tuning.value;
+            return;
+        }
+    if (camera)
+        log("Game tuning %s = %.3f", name, *value);
+}
+// Machine data tables: float reader(table, key, fallback). Shared by most of
+// the game's data loading, so keep the common path to a few compares.
+using TableReader = float (*)(void*, const char*, float);
+TableReader tableOriginal = nullptr;
+std::atomic<unsigned> tableLogLines{0};
+bool machineOverrides = false;
+float tableHook(void* table, const char* key, float fallback) {
+    const float value = tableOriginal(table, key, fallback);
+    if (!key || (!machineOverrides && key[0] != 's'))
+        return value; // Fast path: only "seat_" fields are logged.
+    const std::string_view name(key);
+    for (const auto& tuning : tuningOverrides)
+        if (tuning.name.find('.') == std::string::npos && name == tuning.name) {
+            if (tableLogLines++ < 400)
+                log("Machine data %s: %.3f -> %.3f (%s)", key, value, tuning.value, tuning.source);
+            return tuning.value;
+        }
+    if (name.rfind("seat_", 0) == 0 && tableLogLines++ < 400)
+        log("Machine data %s = %.3f", key, value);
+    return value;
+}
+std::optional<dtvr::TunableOverride> installTuning(std::string_view image) {
+    std::vector<wchar_t> section(32768);
+    const auto length = GetPrivateProfileSectionW(L"game_tuning", section.data(),
+                                                  (DWORD)section.size(), controlsFile.c_str());
+    // The API separates entries with NULs. Names and numbers are ASCII; anything
+    // else becomes '?' and is rejected by the parser.
+    std::string lines;
+    for (DWORD i = 0; i < length; ++i)
+        lines += section[i] == 0 ? '\n' : section[i] < 128 ? char(section[i]) : '?';
+    std::vector<std::string> rejected;
+    tuningOverrides = dtvr::parseTuning(lines, &rejected);
+    for (const auto& line : rejected)
+        log("Ignoring invalid [game_tuning] line in controls.ini: %s", line.c_str());
+    log("Game tuning: %zu override(s) in controls.ini", tuningOverrides.size());
+    const auto reader = dtvr::findTunableReader(image);
+    if (!reader || !install(*reader, reinterpret_cast<void*>(tunableHook),
+                            reinterpret_cast<void**>(&tunableOriginal)))
+        log("Game tuning: camera tuning reader unavailable");
+    else
+        log("Game tuning: camera tuning reader at %x", *reader);
+    const auto table = dtvr::findTableReader(image);
+    if (!table || !install(*table, reinterpret_cast<void*>(tableHook),
+                           reinterpret_cast<void**>(&tableOriginal))) {
+        log("Game tuning: machine data reader unavailable, machine overrides ignored");
+        return std::nullopt;
+    }
+    log("Game tuning: machine data reader at %x", *table);
+    char setting[8]{};
+    const bool seatTravelOff =
+        GetEnvironmentVariableA("DIRTTOWN_VR_DISABLE_SEAT_TRAVEL", setting, sizeof(setting)) == 1 &&
+        setting[0] == '1';
+    const auto seat = dtvr::configureSeatTravel(tuningOverrides, seatTravelOff);
+    for (const auto& tuning : tuningOverrides)
+        machineOverrides |= tuning.name.find('.') == std::string::npos;
+    return seat;
+}
+
 float readPanelSetting(const wchar_t* key, float fallback, float low, float high) {
     wchar_t text[64]{};
     const auto length =
@@ -1307,6 +1387,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     debugInput = GetEnvironmentVariableA("DIRTTOWN_VR_DEBUG_INPUT", setting, sizeof(setting)) > 0 &&
                  std::strcmp(setting, "1") == 0;
     gameUi.setup(base + gameBuild.sdlApiTable);
+    // Optional: camera tuning still loads normally if this is unavailable.
+    const auto seat = installTuning({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage});
     const auto& hooks = gameBuild.hooks;
     bool ok = install(hooks.render, reinterpret_cast<void*>(renderHook),
                       reinterpret_cast<void**>(&renderOriginal));
@@ -1373,7 +1455,15 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     }
     auto result = MH_EnableHook(MH_ALL_HOOKS);
     log("Enable hooks: %s", MH_StatusToString(result));
-    return result == MH_OK ? 0 : 1;
+    if (result != MH_OK)
+        return 1;
+    if (!seat)
+        log("Seat travel: game default");
+    else if (seat->value == 0)
+        log("Seat travel: disabled (%s)", seat->source);
+    else
+        log("Seat travel: %g (%s)", seat->value, seat->source);
+    return 0;
 }
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH)

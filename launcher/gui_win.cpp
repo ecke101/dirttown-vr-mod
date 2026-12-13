@@ -20,7 +20,7 @@ class WindowsApp {
     HWND window = nullptr, game = nullptr, runtime = nullptr, scale = nullptr, graphics = nullptr,
          controllers = nullptr, taa = nullptr, status = nullptr, resolution = nullptr;
     HWND alternateEyes = nullptr, dynamicResolution = nullptr, foveation = nullptr,
-         horizonLock = nullptr;
+         horizonLock = nullptr, seatTravel = nullptr;
     HFONT font = nullptr, titleFont = nullptr, launchFont = nullptr;
     HBRUSH background = CreateSolidBrush(RGB(247, 248, 246));
     HWND launch = nullptr, advancedToggle = nullptr, diagnosticsToggle = nullptr, updates = nullptr;
@@ -233,6 +233,7 @@ class WindowsApp {
         c.controllers = SendMessageW(controllers, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.antialiasing = SendMessageW(taa, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.horizonLock = SendMessageW(horizonLock, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        c.disableSeatTravel = SendMessageW(seatTravel, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.alternateEyes = SendMessageW(alternateEyes, BM_GETCHECK, 0, 0) == BST_CHECKED;
         c.dynamicResolution = SendMessageW(dynamicResolution, BM_GETCHECK, 0, 0) == BST_CHECKED;
         const char* modes[] = {"off", "fixed", "tracked"};
@@ -438,14 +439,17 @@ class WindowsApp {
         }
         resolution = add(L"STATIC", L"", 0, 0, 308, 366, 404, 44, false, Main, true);
         controllers = add(L"BUTTON", L"Use VR controllers", BS_AUTOCHECKBOX | WS_TABSTOP, 105, 28,
-                          422, 230, 28);
+                          422, 180, 28);
         SendMessageW(controllers, BM_SETCHECK, config.controllers ? BST_CHECKED : BST_UNCHECKED, 0);
-        taa = add(L"BUTTON", L"Antialiasing (optional)", BS_AUTOCHECKBOX | WS_TABSTOP, 106, 280,
-                  422, 250, 28);
+        taa = add(L"BUTTON", L"Antialiasing", BS_AUTOCHECKBOX | WS_TABSTOP, 106, 214, 422,
+                  136, 28);
         SendMessageW(taa, BM_SETCHECK, config.antialiasing ? BST_CHECKED : BST_UNCHECKED, 0);
-        horizonLock = add(L"BUTTON", L"Lock horizon", BS_AUTOCHECKBOX | WS_TABSTOP, 110, 540,
-                          422, 172, 28);
+        horizonLock = add(L"BUTTON", L"Lock horizon", BS_AUTOCHECKBOX | WS_TABSTOP, 110, 356,
+                          422, 150, 28);
         SendMessageW(horizonLock, BM_SETCHECK, config.horizonLock ? BST_CHECKED : BST_UNCHECKED, 0);
+        seatTravel = add(L"BUTTON", L"Disable seat travel", BS_AUTOCHECKBOX | WS_TABSTOP, 111, 512, 422,
+                      200, 28);
+        SendMessageW(seatTravel, BM_SETCHECK, config.disableSeatTravel ? BST_CHECKED : BST_UNCHECKED, 0);
         advancedToggle = add(L"BUTTON", L">  Advanced setup", WS_TABSTOP, 208, 28, 478, 684, 36,
                              false, Main, true);
         add(L"STATIC", L"OpenXR runtime manifest (optional)", 0, 0, 28, 530, 680, 22, false,
