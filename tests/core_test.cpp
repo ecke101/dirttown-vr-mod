@@ -650,12 +650,15 @@ void verifyGameTuning() {
                            "seat_hz",       "seat_damping",     "seat_travel"};
     std::vector<size_t> strings;
     size_t at = 0x300;
-    for (auto name : names) {
+    auto addName = [&](const char* name) {
         image[at++] = '\0';
-        strings.push_back(at);
+        const auto start = at;
         image.replace(at, std::strlen(name) + 1, std::string(name) + '\0');
         at += std::strlen(name) + 1;
-    }
+        return start;
+    };
+    for (auto name : names)
+        strings.push_back(addName(name));
     auto emit = [&](size_t code, size_t string, size_t reader) {
         const int32_t disp = int32_t(string - (code + 7));
         const int32_t rel = int32_t(reader - (code + 10 + 5));
@@ -671,6 +674,17 @@ void verifyGameTuning() {
     require(reader && *reader == 0x40, "Tuning reader was not found from its call sites");
     const auto table = findTableReader(image);
     require(table && *table == 0x60, "Machine data reader was not found from its call sites");
+    const auto duplicate = addName("seat_hz");
+    require(findTableReader(image) == table, "Unused duplicate seat key hid the reader");
+    emit(0x160, duplicate, 0x60);
+    require(findTableReader(image) == table, "Only the first copy of a seat key was checked");
+    emit(0x1c0, strings[3], 0x60);
+    require(findTableReader(image) == table, "Matching calls through duplicate keys were rejected");
+    emit(0x1c0, strings[3], 0x80);
+    require(!findTableReader(image), "Conflicting calls through duplicate keys were accepted");
+    emit(0x1c0, strings[3], 0x60);
+    emit(0x1a0, strings[3], 0x60);
+    require(!findTableReader(image), "Missing seat_travel call was accepted");
     emit(0x120, strings[1], 0x80);
     require(!findTunableReader(image), "Inconsistent tuning reader calls were accepted");
     require(!findTunableReader(std::string(0x400, '\0')), "Tuning reader found without names");
@@ -678,13 +692,28 @@ void verifyGameTuning() {
     std::vector<std::string> rejected;
     const auto tuning = parseTuning(
         "cab.follow_share = 1\n; comment\n\ncab.follow_smooth=0.05\r\nbad line\nchase.floor=abc\n"
-        "Cab.Upper=1\nseat_travel = 0\n_bad=1\n",
+        "Cab.Upper=1\nseat_travel = 0\n_bad=1\nair_lean_dps2=2\nbelt_area_m2=3\n2bad=1\n",
         &rejected);
-    require(tuning.size() == 3 && tuning[0].name == "cab.follow_share" && tuning[0].value == 1 &&
+    require(tuning.size() == 5 && tuning[0].name == "cab.follow_share" && tuning[0].value == 1 &&
                 tuning[1].name == "cab.follow_smooth" && std::abs(tuning[1].value - .05f) < 1e-6f &&
-                tuning[2].name == "seat_travel" && tuning[2].value == 0,
+                tuning[2].name == "seat_travel" && tuning[2].value == 0 &&
+                tuning[3].name == "air_lean_dps2" && tuning[3].value == 2 &&
+                tuning[4].name == "belt_area_m2" && tuning[4].value == 3,
             "Tuning overrides were not parsed");
-    require(rejected.size() == 4, "Invalid tuning lines were not rejected");
+    require(rejected.size() == 5, "Invalid tuning lines were not rejected");
+
+    std::vector<TunableOverride> overrides;
+    require(!configureSeatTravel(overrides, false) && overrides.empty(),
+            "Default launcher setting changed seat travel");
+    const auto disabled = configureSeatTravel(overrides, true);
+    require(disabled && disabled->value == 0 && std::string_view(disabled->source) == "launcher" &&
+                overrides.size() == 1 && overrides[0].name == "seat_travel",
+            "Launcher did not disable seat travel");
+    overrides = parseTuning("seat_travel=0.02\n");
+    const auto custom = configureSeatTravel(overrides, true);
+    require(custom && custom->value == .02f && std::string_view(custom->source) == "controls.ini" &&
+                overrides.size() == 1,
+            "Launcher overrode explicit seat travel");
 }
 } // namespace
 

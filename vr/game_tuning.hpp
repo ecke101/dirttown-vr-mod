@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <optional>
@@ -14,16 +15,12 @@ namespace dtvr {
 // called with, so no fixed address is needed. All names must agree.
 inline std::optional<uint32_t> findReader(std::string_view image,
                                           std::initializer_list<const char*> names) {
-    auto stringRva = [&](std::string_view name) -> std::optional<uint32_t> {
+    auto callAfterLea = [&](std::string_view name) -> std::optional<uint32_t> {
+        // Some builds store multiple copies of a key. Match the string at each
+        // LEA target so unused copies don't count and all actual calls must agree.
         std::string key(1, '\0');
         key += name;
         key += '\0';
-        const auto at = image.find(key);
-        if (at == std::string_view::npos || image.find(key, at + 1) != std::string_view::npos)
-            return std::nullopt;
-        return static_cast<uint32_t>(at + 1);
-    };
-    auto callAfterLea = [&](uint32_t target) -> std::optional<uint32_t> {
         std::optional<uint32_t> found;
         for (size_t i = 0; i + 7 <= image.size(); ++i) {
             // lea rdx, [rip + disp32]
@@ -31,7 +28,9 @@ inline std::optional<uint32_t> findReader(std::string_view image,
                 continue;
             int32_t disp;
             std::memcpy(&disp, image.data() + i + 3, 4);
-            if (int64_t(i) + 7 + disp != int64_t(target))
+            const int64_t target = int64_t(i) + 7 + disp;
+            if (target <= 0 || target >= int64_t(image.size()) ||
+                image.substr(size_t(target) - 1, key.size()) != key)
                 continue;
             for (size_t j = i + 7; j < i + 7 + 12 && j + 5 <= image.size(); ++j) {
                 if (image[j] != '\xe8')
@@ -51,8 +50,7 @@ inline std::optional<uint32_t> findReader(std::string_view image,
     };
     std::optional<uint32_t> reader;
     for (auto name : names) {
-        const auto rva = stringRva(name);
-        const auto call = rva ? callAfterLea(*rva) : std::nullopt;
+        const auto call = callAfterLea(name);
         if (!call || (reader && *reader != *call))
             return std::nullopt;
         reader = call;
@@ -72,7 +70,20 @@ inline std::optional<uint32_t> findTableReader(std::string_view image) {
 struct TunableOverride {
     std::string name;
     float value;
+    const char* source = "controls.ini";
 };
+
+// The first matching entry wins, just as in the machine data hook.
+inline std::optional<TunableOverride> configureSeatTravel(std::vector<TunableOverride>& overrides,
+                                                          bool disable) {
+    for (const auto& tuning : overrides)
+        if (tuning.name == "seat_travel")
+            return tuning;
+    if (!disable)
+        return std::nullopt;
+    overrides.push_back({"seat_travel", 0, "launcher"});
+    return overrides.back();
+}
 
 // Parse "name=value" lines from controls.ini [game_tuning]. Invalid lines are
 // returned in rejected so the caller can log them.
@@ -97,15 +108,16 @@ inline std::vector<TunableOverride> parseTuning(std::string_view section,
             continue;
         const auto equals = line.find('=');
         const auto name = trim(line.substr(0, equals));
-        const auto text =
-            equals == std::string_view::npos ? std::string{} : std::string(trim(line.substr(equals + 1)));
+        const auto text = equals == std::string_view::npos
+                              ? std::string{}
+                              : std::string(trim(line.substr(equals + 1)));
         char* stop = nullptr;
         const float value = text.empty() ? NAN : std::strtof(text.c_str(), &stop);
         // Dotted names are controls.toml tuning (cab.follow_share); plain names
         // are machine data fields (seat_travel).
-        const bool validName =
-            !name.empty() && name.front() >= 'a' && name.front() <= 'z' &&
-            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_.") == std::string_view::npos;
+        const bool validName = !name.empty() && name.front() >= 'a' && name.front() <= 'z' &&
+                               name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.") ==
+                                   std::string_view::npos;
         if (!validName || !std::isfinite(value) || *stop) {
             if (rejected)
                 rejected->emplace_back(line);

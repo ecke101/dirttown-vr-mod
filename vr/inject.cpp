@@ -1220,7 +1220,7 @@ void tunableHook(void* table, const char* name, float* value) {
                         key.rfind("camera.", 0) == 0;
     for (const auto& tuning : tuningOverrides)
         if (key == tuning.name) {
-            log("Game tuning %s: %.3f -> %.3f (controls.ini)", name, *value, tuning.value);
+            log("Game tuning %s: %.3f -> %.3f (%s)", name, *value, tuning.value, tuning.source);
             *value = tuning.value;
             return;
         }
@@ -1241,14 +1241,14 @@ float tableHook(void* table, const char* key, float fallback) {
     for (const auto& tuning : tuningOverrides)
         if (tuning.name.find('.') == std::string::npos && name == tuning.name) {
             if (tableLogLines++ < 400)
-                log("Machine data %s: %.3f -> %.3f (controls.ini)", key, value, tuning.value);
+                log("Machine data %s: %.3f -> %.3f (%s)", key, value, tuning.value, tuning.source);
             return tuning.value;
         }
     if (name.rfind("seat_", 0) == 0 && tableLogLines++ < 400)
         log("Machine data %s = %.3f", key, value);
     return value;
 }
-void installTuning(std::string_view image) {
+std::optional<dtvr::TunableOverride> installTuning(std::string_view image) {
     std::vector<wchar_t> section(32768);
     const auto length = GetPrivateProfileSectionW(L"game_tuning", section.data(),
                                                   (DWORD)section.size(), controlsFile.c_str());
@@ -1261,18 +1261,6 @@ void installTuning(std::string_view image) {
     tuningOverrides = dtvr::parseTuning(lines, &rejected);
     for (const auto& line : rejected)
         log("Ignoring invalid [game_tuning] line in controls.ini: %s", line.c_str());
-    // Driver seats ride on a spring (about 3 cm at 1.6 Hz) and the cab view
-    // rides the seat. Without travel the view stays fixed to the cab.
-    char setting[8]{};
-    const bool seatTravelOff =
-        GetEnvironmentVariableA("DIRTTOWN_VR_DISABLE_SEAT_TRAVEL", setting, sizeof(setting)) &&
-        std::strcmp(setting, "1") == 0;
-    if (seatTravelOff && std::none_of(tuningOverrides.begin(), tuningOverrides.end(),
-                                   [](const auto& t) { return t.name == "seat_travel"; }))
-        tuningOverrides.push_back({"seat_travel", 0});
-    log("Seat travel: %s", seatTravelOff ? "disabled (driver seat held still)" : "game default");
-    for (const auto& tuning : tuningOverrides)
-        machineOverrides |= tuning.name.find('.') == std::string::npos;
     log("Game tuning: %zu override(s) in controls.ini", tuningOverrides.size());
     const auto reader = dtvr::findTunableReader(image);
     if (!reader || !install(*reader, reinterpret_cast<void*>(tunableHook),
@@ -1282,11 +1270,19 @@ void installTuning(std::string_view image) {
         log("Game tuning: camera tuning reader at %x", *reader);
     const auto table = dtvr::findTableReader(image);
     if (!table || !install(*table, reinterpret_cast<void*>(tableHook),
-                           reinterpret_cast<void**>(&tableOriginal)))
-        log("Game tuning: machine data reader unavailable%s",
-            seatTravelOff ? "; seat travel cannot be disabled on this game build" : "");
-    else
-        log("Game tuning: machine data reader at %x", *table);
+                           reinterpret_cast<void**>(&tableOriginal))) {
+        log("Game tuning: machine data reader unavailable, machine overrides ignored");
+        return std::nullopt;
+    }
+    log("Game tuning: machine data reader at %x", *table);
+    char setting[8]{};
+    const bool seatTravelOff =
+        GetEnvironmentVariableA("DIRTTOWN_VR_DISABLE_SEAT_TRAVEL", setting, sizeof(setting)) == 1 &&
+        setting[0] == '1';
+    const auto seat = dtvr::configureSeatTravel(tuningOverrides, seatTravelOff);
+    for (const auto& tuning : tuningOverrides)
+        machineOverrides |= tuning.name.find('.') == std::string::npos;
+    return seat;
 }
 
 float readPanelSetting(const wchar_t* key, float fallback, float low, float high) {
@@ -1392,7 +1388,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
                  std::strcmp(setting, "1") == 0;
     gameUi.setup(base + gameBuild.sdlApiTable);
     // Optional: camera tuning still loads normally if this is unavailable.
-    installTuning({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage});
+    const auto seat = installTuning({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage});
     const auto& hooks = gameBuild.hooks;
     bool ok = install(hooks.render, reinterpret_cast<void*>(renderHook),
                       reinterpret_cast<void**>(&renderOriginal));
@@ -1459,7 +1455,15 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     }
     auto result = MH_EnableHook(MH_ALL_HOOKS);
     log("Enable hooks: %s", MH_StatusToString(result));
-    return result == MH_OK ? 0 : 1;
+    if (result != MH_OK)
+        return 1;
+    if (!seat)
+        log("Seat travel: game default");
+    else if (seat->value == 0)
+        log("Seat travel: disabled (%s)", seat->source);
+    else
+        log("Seat travel: %g (%s)", seat->value, seat->source);
+    return 0;
 }
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH)
