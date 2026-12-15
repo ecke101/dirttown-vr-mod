@@ -2,6 +2,8 @@
 #include "game_builds.hpp"
 #include "headset_ui.hpp"
 #include "controller_mapping.hpp"
+#include <cstddef>
+#include <cstring>
 
 namespace dtvr {
 // The game links SDL 3.4 statically. These are the fields of the SDL GPU and
@@ -64,6 +66,63 @@ union SdlEvent {
     uint8_t padding[128];
 };
 static_assert(sizeof(SdlEventHeader) == 24 && sizeof(SdlEvent) == 128);
+
+// ImGui 1.92.9 headers read by the fingerprinted SDL GPU renderer. It draws
+// from buffers already uploaded for the whole viewport, advancing the index
+// and vertex offsets even for lists with no commands.
+struct GuiBuffer {
+    int32_t size, capacity;
+    void* data;
+};
+struct GuiListHeader {
+    GuiBuffer commands, indices, vertices;
+};
+struct GuiDrawHeader {
+    uint32_t valid;
+    int32_t count, indices, vertices;
+    GuiBuffer lists;
+    UiPoint origin, size, scale;
+    void* viewport;
+};
+static_assert(offsetof(GuiListHeader, indices) == 0x10 &&
+              offsetof(GuiListHeader, vertices) == 0x20);
+static_assert(offsetof(GuiDrawHeader, origin) == 0x20 && offsetof(GuiDrawHeader, viewport) == 0x38);
+
+// Draw each list once, in ImGui order, into the same transparent overlay.
+// Changing the local projection also moves its clip rectangles. The game's
+// own pipeline blends the actual primitives, including the foreground last.
+template <class Draw> void replayHud(const void* data, const PanelLayout& layout, Draw draw) {
+    GuiDrawHeader original;
+    std::memcpy(&original, data, sizeof(original));
+    auto** lists = static_cast<void**>(original.lists.data);
+    GuiListHeader prefix{};
+    size_t next = 0;
+    for (const auto& piece : layout.pieces) {
+        if (piece.listIndex >= static_cast<size_t>(original.lists.size))
+            return;
+        // A command-free prefix accounts for earlier lists without replaying
+        // their pixels or modifying the game's draw data.
+        while (next < piece.listIndex) {
+            GuiListHeader skipped;
+            std::memcpy(&skipped, lists[next++], sizeof(skipped));
+            prefix.indices.size += skipped.indices.size;
+            prefix.vertices.size += skipped.vertices.size;
+        }
+        void* batch[] = {&prefix, lists[piece.listIndex]};
+        auto view = original;
+        view.count = 2;
+        view.lists = {2, 2, batch};
+        const auto& from = piece.source;
+        const auto& to = piece.target;
+        view.size = {original.size.x * from.width / to.width,
+                     original.size.y * from.height / to.height};
+        view.origin = {original.origin.x + from.x * original.size.x - to.x * view.size.x,
+                       original.origin.y + from.y * original.size.y - to.y * view.size.y};
+        view.scale = {original.scale.x * original.size.x / view.size.x,
+                      original.scale.y * original.size.y / view.size.y};
+        draw(&view);
+    }
+}
 
 struct JobSelection {
     const uint8_t* first;

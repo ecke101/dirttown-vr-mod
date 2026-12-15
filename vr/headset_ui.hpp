@@ -18,6 +18,7 @@ struct UiCrop {
 // where it is drawn (target, as a fraction of the panel). Both normalized.
 struct HudPiece {
     UiCrop source, target;
+    size_t listIndex = 0;
 };
 
 struct PanelLayout {
@@ -26,7 +27,7 @@ struct PanelLayout {
     XrExtent2Di pixels;
     bool desktop;
     UiCrop crop;
-    std::vector<HudPiece> pieces; // When set, drawn instead of crop.
+    std::vector<HudPiece> pieces; // One transform per ImGui list during HUD replay.
 };
 
 struct PanelSettings {
@@ -39,6 +40,7 @@ struct PanelSettings {
 struct HudElement {
     UiCrop area;
     bool fixed; // Keep exactly where the game draws it (the action wheel layer).
+    size_t listIndex = 0;
 };
 
 // The action wheel's part of the screen. Moved HUD groups never enter it, so
@@ -54,7 +56,9 @@ inline constexpr UiCrop hudKeepOut{1.f / 3, .2f, 1.f / 3, .6f};
 inline std::vector<HudPiece> arrangeHud(const std::vector<HudElement>& elements,
                                         const PanelSettings& settings = {}) {
     auto cell = [](const UiCrop& a) {
-        const auto third = [](float v) { return std::clamp(int(v * 3), 0, 2); };
+        const auto third = [](float v) {
+            return std::clamp(int(v * 3), 0, 2);
+        };
         return third(a.y + a.height / 2) * 3 + third(a.x + a.width / 2);
     };
     std::array<UiCrop, 9> group{};
@@ -75,36 +79,61 @@ inline std::vector<HudPiece> arrangeHud(const std::vector<HudElement>& elements,
         g.width = right - g.x;
         g.height = bottom - g.y;
     }
+    // Place the edge groups before the corners. Slide a colliding group
+    // outward past the blocker, then check again in case it met another one.
+    std::array<UiCrop, 9> placed{};
+    std::array<bool, 9> ready{};
+    const float z = settings.hudZoom;
+    constexpr float gap = .002f;
+    for (int c : {4, 1, 7, 3, 5, 0, 2, 6, 8}) {
+        if (!used[c])
+            continue;
+        const auto& g = group[c];
+        if (c == 4) {
+            placed[c] = g;
+            ready[c] = true;
+            continue;
+        }
+        auto inward = [&](float pos, float size) {
+            return .5f + (pos + size / 2 - .5f) * settings.hudSpread - size * z / 2;
+        };
+        UiCrop box{inward(g.x, g.width), inward(g.y, g.height), g.width * z, g.height * z};
+        auto avoid = [&](const UiCrop& other, bool sideways) {
+            if (box.x >= other.x + other.width || box.x + box.width <= other.x ||
+                box.y >= other.y + other.height || box.y + box.height <= other.y)
+                return false;
+            if (sideways)
+                box.x = c % 3 == 0 ? other.x - gap - box.width : other.x + other.width + gap;
+            else
+                box.y = c < 3 ? other.y - gap - box.height : other.y + other.height + gap;
+            return true;
+        };
+        avoid(hudKeepOut, c % 3 != 1);
+        // All subsequent moves are monotonic, so each obstacle is passed at most once.
+        bool moved;
+        do {
+            moved = false;
+            for (size_t i = 0; i < placed.size(); ++i)
+                if (ready[i] && avoid(placed[i], c == 3 || c == 5))
+                    moved = true;
+        } while (moved);
+        placed[c] = box;
+        ready[c] = true;
+    }
+
     std::vector<HudPiece> pieces;
+    pieces.reserve(elements.size());
     for (const auto& e : elements) {
         const int c = cell(e.area);
         if (e.fixed || c == 4) {
-            pieces.push_back({e.area, e.area});
+            pieces.push_back({e.area, e.area, e.listIndex});
             continue;
         }
         const auto& g = group[c];
-        const float gx = g.x + g.width / 2, gy = g.y + g.height / 2;
-        const float z = settings.hudZoom;
-        float tx = .5f + (gx - .5f) * settings.hudSpread, ty = .5f + (gy - .5f) * settings.hudSpread;
-        // Push the enlarged group out of the wheel's area: sideways for the left
-        // and right columns, up or down for the top and bottom middle.
-        const float halfW = g.width * z / 2, halfH = g.height * z / 2;
-        const auto& k = hudKeepOut;
-        const bool inside = tx - halfW < k.x + k.width && tx + halfW > k.x &&
-                            ty - halfH < k.y + k.height && ty + halfH > k.y;
-        if (inside) {
-            if (c % 3 == 0)
-                tx = k.x - halfW;
-            else if (c % 3 == 2)
-                tx = k.x + k.width + halfW;
-            else if (c < 3)
-                ty = k.y - halfH;
-            else
-                ty = k.y + k.height + halfH;
-        }
         pieces.push_back({e.area,
-                          {tx + (e.area.x - gx) * z, ty + (e.area.y - gy) * z, e.area.width * z,
-                           e.area.height * z}});
+                          {placed[c].x + (e.area.x - g.x) * z, placed[c].y + (e.area.y - g.y) * z,
+                           e.area.width * z, e.area.height * z},
+                          e.listIndex});
     }
     return pieces;
 }
@@ -174,7 +203,7 @@ inline PanelLayout hudPanelLayout(const XrPosef& center, const Eye& target, unsi
             {std::max(1, (int)std::lround(pixelsWide)),
              std::max(1, (int)std::lround(pixelsWide / aspect))},
             false,
-            area,
+            {}, // The replay already fills the overlay with the arranged HUD.
             std::move(pieces)};
 }
 

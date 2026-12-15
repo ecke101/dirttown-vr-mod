@@ -119,6 +119,48 @@ void verifyRenderPerformance() {
     require(std::abs(center.x - .5f) < 1e-5f && foveationCenter(eye, right).x > center.x,
             "Eye gaze did not shift shading in the rendered eye's coordinates");
 }
+void verifyHudReplay() {
+    using namespace dtvr;
+    // The foreground has marks in opposite corners. Cropping its bounding
+    // rectangle from a combined texture used to duplicate the machine window.
+    GuiListHeader machine{}, hidden{}, foreground{};
+    machine.indices.size = 12;
+    machine.vertices.size = 8;
+    hidden.indices.size = 6;
+    hidden.vertices.size = 4;
+    void* lists[] = {&machine, &hidden, &foreground};
+    GuiDrawHeader data{1, 3, 30, 20, {3, 3, lists}, {32, 16}, {800, 600}, {2, 2}, nullptr};
+    Eye target;
+    target.width = 2560;
+    target.height = 1600;
+    const auto layout =
+        hudPanelLayout({{0, 0, 0, 1}, {0, 0, -1.65f}}, target, 1600, 1200,
+                       arrangeHud({{{0, .85f, .10f, .15f}, false, 0}, {{0, 0, 1, 1}, true, 2}}));
+    int calls = 0;
+    replayHud(&data, layout, [&](const GuiDrawHeader* view) {
+        auto** batch = static_cast<void**>(view->lists.data);
+        const auto* prefix = static_cast<const GuiListHeader*>(batch[0]);
+        require(calls < 2 && view->lists.size == 2 && prefix->commands.size == 0 &&
+                    batch[1] == (calls ? &foreground : &machine) &&
+                    prefix->indices.size == (calls ? 18 : 0) &&
+                    prefix->vertices.size == (calls ? 12 : 0),
+                "HUD replay duplicated a list or lost its uploaded buffer offsets");
+        const auto& piece = layout.pieces[calls++];
+        const auto x = data.origin.x + piece.source.x * data.size.x;
+        const auto y = data.origin.y + piece.source.y * data.size.y;
+        require(std::abs((x - view->origin.x) / view->size.x - piece.target.x) < 1e-5f &&
+                    std::abs((y - view->origin.y) / view->size.y - piece.target.y) < 1e-5f &&
+                    std::abs(view->scale.x * piece.source.width * 800 - piece.target.width * 1600) <
+                        .01f &&
+                    std::abs(view->scale.y * piece.source.height * 600 -
+                             piece.target.height * 1200) < .01f,
+                "HUD projection and clip rectangles disagree");
+    });
+    require(calls == 2 && data.lists.data == lists && data.size.x == 800 &&
+                layout.crop.width == 1 && layout.crop.height == 1,
+            "HUD replay changed the original viewport or cropped the arranged overlay");
+}
+
 void verifyHeadsetUi() {
     using namespace dtvr;
     const XrPosef head{{0, 0, 0, 1}, {0, 1.65f, 0}};
@@ -170,6 +212,22 @@ void verifyHeadsetUi() {
         for (size_t j = i + 1; j < arranged.size(); ++j)
             require(groups[i] == groups[j] || !overlap(arranged[i].target, arranged[j].target),
                     "Rearranged HUD elements overlap");
+    // At minimum spread the tracker and levers used to overlap vertically.
+    // Also cover the largest zoom, where both extend past the screen edges.
+    for (float zoom : {1.f, 1.3f, 3.f}) {
+        for (float spread : {.3f, .65f, 1.f}) {
+            PanelSettings settings;
+            settings.hudZoom = zoom;
+            settings.hudSpread = spread;
+            const auto dense = arrangeHud(hud, settings);
+            for (size_t i = 1; i < dense.size(); ++i) {
+                require(!overlap(dense[i].target, hudKeepOut), "HUD covers the wheel");
+                for (size_t j = 0; j < i; ++j)
+                    require(groups[i] == groups[j] || !overlap(dense[i].target, dense[j].target),
+                            "HUD groups overlap at a supported zoom and spread");
+            }
+        }
+    }
     const auto full = hudPanelLayout(locked, target, 3840, 2160, arranged);
     for (const auto& piece : full.pieces)
         require(piece.target.x >= -1e-4f && piece.target.y >= -1e-4f &&
@@ -781,6 +839,7 @@ int main() {
         verifyHorizonOffset();
         verifyGameTuning();
         verifyHeadsetUi();
+        verifyHudReplay();
         verifyToolBelt();
         std::puts(
             "PASS: eye projection, alternate-eye submission, dynamic resolution, foveation, tracking, UI and controller mapping");

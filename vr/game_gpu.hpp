@@ -273,26 +273,9 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         const D3D12_RECT scissor{0, 0, layout.pixels.width, layout.pixels.height};
         xr.beginEyeRender(commands.Get(), xr.panel);
         commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        commands->RSSetViewports(1, &viewport);
         commands->RSSetScissorRects(1, &scissor);
-        if (layout.pieces.empty()) {
-            commands->RSSetViewports(1, &viewport);
-            commands->DrawInstanced(3, 1, 0, 0);
-        } else {
-            // A rearranged HUD: each piece samples its own area of the game UI
-            // into its own area of the panel; the rest stays transparent.
-            const float clear[4]{};
-            commands->ClearRenderTargetView(target, clear, 0, nullptr);
-            for (const auto& piece : layout.pieces) {
-                const D3D12_VIEWPORT area{piece.target.x * constants[0], piece.target.y * constants[1],
-                                          piece.target.width * constants[0],
-                                          piece.target.height * constants[1], 0, 1};
-                const float crop[] = {piece.source.x, piece.source.y, piece.source.width,
-                                      piece.source.height};
-                commands->SetGraphicsRoot32BitConstants(1, 4, crop, 8);
-                commands->RSSetViewports(1, &area);
-                commands->DrawInstanced(3, 1, 0, 0);
-            }
-        }
+        commands->DrawInstanced(3, 1, 0, 0);
         xr.endEyeRender(commands.Get(), xr.panel);
     }
     void submit(XrBridge& xr, bool stereo = true, const PanelLayout* panel = nullptr,

@@ -142,7 +142,8 @@ The ``[headset_ui]`` section adjusts the main menu, dialogs, task card and HUD.
 ``panel_scale`` multiplies the panel size (0.5–2.0, default 1.0).
 ``hud_zoom`` enlarges the HUD's corner and edge elements (1.0–3.0, default
 1.3). ``hud_spread`` sets how far from the centre they sit, as a share of
-their screen position (0.3–1.0, default 0.65; 1 keeps the screen position).
+their screen position (0.3–1.0, default 0.65). Groups move farther apart
+when needed to avoid overlapping.
 Changes take effect on the next launch.
 
 The ``[game_tuning]`` section overrides the game's own camera and machine
