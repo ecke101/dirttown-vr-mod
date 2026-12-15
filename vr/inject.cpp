@@ -96,6 +96,7 @@ thread_local uint32_t foveationWidth = 0, foveationHeight = 0;
 dtvr::SdlVirtualPad virtualPad;
 dtvr::GameUi gameUi;
 dtvr::PanelSettings panelSettings;
+dtvr::GameplayHudControl gameplayHud;
 thread_local dtvr::ToolBeltControl toolBelt;
 thread_local std::optional<dtvr::ToolBeltView> tools;
 struct WindowFrame {
@@ -501,11 +502,15 @@ bool beginGameFrame(void* cmd) {
             log("VR controller input error: %s", e.what());
         }
     }
+    const bool gameplay = frameDraw && xr->focused && !uiInputActive;
+    const bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+    if (gameplayHud.update(gameplay, f6, frameInput,
+                           controllers ? controllers->settings : ControllerSettings{}))
+        log("VR gameplay HUD: %s", gameplayHud.visible() ? "on" : "off");
     const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
     const bool chord =
         frameInput.focused && controllers && dtvr::taskShortcut(frameInput, controllers->settings);
-    if (frameDraw && xr->focused && !uiInputActive &&
-        ((f7 && !f7Down) || (chord && !taskChordDown))) {
+    if (gameplay && ((f7 && !f7Down) || (chord && !taskChordDown))) {
         taskOpen = !taskOpen;
         log("VR task card: %s", taskOpen ? "open" : "closed");
     }
@@ -703,6 +708,8 @@ void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
             if (!windowFrame.taskCrop)
                 return;
         } else {
+            if (!gameplayHud.visible())
+                return;
             auto pieces = dtvr::arrangeHud(hudElements(data, lists), panelSettings);
             if (pieces.empty())
                 return;

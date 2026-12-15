@@ -24,9 +24,8 @@ needed.
    the **Dirt Town** folder if the launcher is still set to the demo.
 4. Click **Detect headset**, choose a render resolution, then **Launch VR**.
    Start at **50–75%** if performance is poor.
-5. Put on your headset and select a site in the main menu. Menus, in-game
-   dialogs and the game's HUD appear automatically in VR. Check your tasks on
-   demand.
+5. Put on your headset and select a site in the main menu. Menus and in-game
+   dialogs appear automatically in VR. The gameplay HUD starts hidden.
 
 The launcher remembers your preferences. If the view tilting with the vehicle
 makes you uncomfortable, tick **Lock horizon** to keep the horizon level.
@@ -35,6 +34,8 @@ Tick **Disable seat travel** to stop the sprung driver seat bouncing the view.
 Key controls
 ------------
 
+* Press **F6** or hold **left grip** and tap **B / right secondary** to
+  show or hide the gameplay HUD in the headset.
 * **F8**: toggle horizon lock. **F9**: recenter. **F10**: toggle VR.
   **F11**: toggle antialiasing (off by default).
 * **Left stick**: move, drive and steer. **Right stick**: look while walking;

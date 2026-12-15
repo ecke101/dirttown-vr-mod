@@ -390,7 +390,7 @@ class GtkApp {
         gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
         auto shortcuts = label("");
         gtk_label_set_markup(GTK_LABEL(shortcuts),
-                             "<b>F8</b> Horizon lock   <b>F9</b> Recenter   <b>F10</b> VR on/off   <b>F11</b> Antialiasing");
+                             "<b>F6</b> HUD   <b>F7</b> Tasks   <b>F8</b> Horizon lock   <b>F9</b> Recenter   <b>F10</b> VR   <b>F11</b> AA");
         style(shortcuts, "footnote");
         gtk_box_pack_start(GTK_BOX(row), shortcuts, TRUE, TRUE, 0);
         auto version = label("v" DTVR_VERSION);

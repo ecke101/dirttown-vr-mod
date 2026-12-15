@@ -119,6 +119,58 @@ void verifyRenderPerformance() {
     require(std::abs(center.x - .5f) < 1e-5f && foveationCenter(eye, right).x > center.x,
             "Eye gaze did not shift shading in the rendered eye's coordinates");
 }
+void verifyGameplayHudControl() {
+    using namespace dtvr;
+    GameplayHudControl hud;
+    ControllerInput input;
+    ControllerSettings settings;
+    require(!hud.visible(), "Gameplay HUD should start hidden");
+    require(hud.update(true, true, input, settings) && hud.visible(),
+            "F6 did not show the HUD without controllers");
+    require(!hud.update(true, true, input, settings) && hud.visible(), "Held F6 repeated");
+    hud.update(true, false, input, settings);
+    require(hud.update(true, true, input, settings) && !hud.visible(), "F6 did not hide the HUD");
+
+    input.focused = input.hands[0].active = input.hands[1].active = true;
+    input.hands[0].grip = 1;
+    input.hands[1].secondary = true;
+    auto sample = input;
+    require(hud.update(true, false, sample, settings) && hud.visible() &&
+                !mapControllers(sample).buttons[1],
+            "HUD shortcut failed or triggered grade hold");
+    input.hands[0].grip = 0;
+    sample = input;
+    require(!hud.update(true, false, sample, settings) && !mapControllers(sample).buttons[1],
+            "Releasing the grip before B leaked a grade hold press");
+    input.hands[1].secondary = false;
+    hud.update(true, false, input, settings);
+    input.hands[1].secondary = true;
+    require(!hud.update(true, false, input, settings) && mapControllers(input).buttons[1],
+            "B alone stopped toggling grade hold");
+    input.hands[1].secondary = false;
+    hud.update(true, false, input, settings);
+    input.hands[0].grip = input.hands[1].grip = 1;
+    input.hands[1].secondary = true;
+    require(!hud.update(true, false, input, settings) &&
+                (mapControllers(input).keys & (uint64_t{1} << 11)),
+            "HUD shortcut interfered with free tilt");
+    input.hands[1].grip = 0;
+    input.hands[1].secondary = false;
+    hud.update(true, false, input, settings);
+    settings.swapHands = true;
+    std::swap(input.hands[0], input.hands[1]);
+    input.hands[0].secondary = true;
+    require(!hud.update(false, true, input, settings) && input.hands[0].secondary &&
+                !hud.update(true, true, input, settings) && hud.visible(),
+            "A menu input toggled the HUD or swallowed the back button");
+    input.hands[0].secondary = false;
+    hud.update(true, false, input, settings);
+    input.hands[0].secondary = true;
+    require(hud.update(true, false, input, settings) && !hud.visible() &&
+                !input.hands[0].secondary,
+            "HUD shortcut did not follow hand swapping");
+}
+
 void verifyHudReplay() {
     using namespace dtvr;
     // The foreground has marks in opposite corners. Cropping its bounding
@@ -259,15 +311,15 @@ void verifyHeadsetUi() {
     ControllerSettings settings;
     input.focused = input.hands[0].active = input.hands[1].active = true;
     input.hands[0].grip = 1.f;
-    require(!taskShortcut(input, settings), "Gripping alone revealed the gameplay HUD");
+    require(!taskShortcut(input, settings), "Gripping alone revealed the task card");
     input.hands[1].primary = true;
-    require(taskShortcut(input, settings), "The two-hand gesture did not reveal the gameplay HUD");
+    require(taskShortcut(input, settings), "The two-hand gesture did not reveal the task card");
     settings.swapHands = true;
-    require(!taskShortcut(input, settings), "HUD gesture used the wrong hands");
+    require(!taskShortcut(input, settings), "Task gesture used the wrong hands");
     std::swap(input.hands[0], input.hands[1]);
-    require(taskShortcut(input, settings), "HUD gesture did not follow hand swapping");
+    require(taskShortcut(input, settings), "Task gesture did not follow hand swapping");
     input.focused = false;
-    require(!taskShortcut(input, settings), "HUD gesture stayed active after focus loss");
+    require(!taskShortcut(input, settings), "Task gesture stayed active after focus loss");
     const uint8_t pinned[] = {0, 1, 0}, unpinned[] = {0, 0, 0};
     uint8_t fallback[3]{};
     const auto selected = taskCardSelection({pinned, pinned + 3, pinned + 3}, fallback, 3);
@@ -839,6 +891,7 @@ int main() {
         verifyHorizonOffset();
         verifyGameTuning();
         verifyHeadsetUi();
+        verifyGameplayHudControl();
         verifyHudReplay();
         verifyToolBelt();
         std::puts(

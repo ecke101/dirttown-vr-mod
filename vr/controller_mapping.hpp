@@ -55,6 +55,36 @@ inline bool taskShortcut(const ControllerInput& input, const ControllerSettings&
            cleanAxis(left.grip) > settings.gripThreshold && right.primary;
 }
 
+class GameplayHudControl {
+    bool shown = false;
+    bool f6Down = false, secondaryDown = false, consumed = false;
+
+  public:
+    bool visible() const {
+        return shown;
+    }
+
+    bool update(bool gameplay, bool f6, ControllerInput& input, const ControllerSettings& settings) {
+        const auto& left = input.hands[settings.swapHands ? 1 : 0];
+        auto& right = input.hands[settings.swapHands ? 0 : 1];
+        const bool secondary = input.focused && right.active && right.secondary;
+        // Press B with the left grip held. Right grip + B still controls free tilt.
+        const bool shortcut = gameplay && secondary && !secondaryDown && left.active &&
+                              cleanAxis(left.grip) > settings.gripThreshold &&
+                              cleanAxis(right.grip) <= settings.gripThreshold;
+        const bool toggle = shortcut || (gameplay && f6 && !f6Down);
+        f6Down = f6;
+        secondaryDown = secondary;
+        // Releasing the grip before B must not trigger grade hold.
+        consumed = shortcut || (consumed && secondary);
+        if (consumed)
+            right.secondary = false;
+        if (toggle)
+            shown = !shown;
+        return toggle;
+    }
+};
+
 class ToolBeltControl {
     bool waitForCenter = false;
     bool ready = false;

@@ -93,6 +93,8 @@ Controls
 * **Right grip** on foot: hold to show the tool belt. Flick the right stick left
   for the previous tool or right for the next one. Return the stick to center
   between selections. Release the grip to hide the belt and keep the selected tool.
+* Press **F6** or hold **left grip** and tap **B / right secondary** to toggle
+  the gameplay HUD in the headset. It starts hidden each time you launch the game.
 * **F7** or **left grip + right primary** toggles the centered task card.
 * Wheel loaders: right stick lifts/curls the bucket with analog control,
   independently of camera input and desktop gamepad bindings.
@@ -111,12 +113,13 @@ site's pinned tasks and progress. In the full game, it shows the site's jobs
 when no jobs are pinned. The mod enlarges menu and dialog text while VR is
 enabled. Text fields use your keyboard.
 
-During play the game's HUD follows your view: the machine status, key hints,
-job tracker, action wheel, tool bar and prompts. The action wheel, tool bar and
-prompts keep their place on the screen. Elements in the corners and along the
-edges are enlarged and moved closer to the centre so they stay readable, and
-never cover the middle of the view where the action wheel opens. The game's
-own option to hide the HUD hides it in the headset too.
+When enabled, the gameplay HUD follows your view. It shows machine status,
+key hints, the job tracker, action wheel, tool bar and prompts. The action
+wheel, tool bar and prompts keep their place on the screen. The mod enlarges
+corner and edge elements and moves them closer to the centre while leaving
+room for the action wheel. The game's own option to hide the HUD hides it
+in the headset too. The headset toggle leaves the desktop HUD, menus,
+dialogs and task card unchanged.
 
 Point at the panel with your right controller. Use its trigger or primary
 button to click, the other stick to scroll, and the pointing controller's
