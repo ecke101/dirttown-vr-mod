@@ -213,8 +213,8 @@ CI builds, tests and uploads packages for both platforms. Hardware VR checks
 must run on the target system.
 
 ``tools/generate_game_signatures.py`` regenerates the checked-in fingerprints
-from the four reference executables named in its help. It uses Capstone 5.0.7
+from the five reference executables named in its help. It uses Capstone 5.0.7
 and pefile 2024.8.26. Building or running the launcher uses the checked-in data.
-Set ``DTVR_TEST_FULL_EXE`` to a build 27140130, 27184849 or 27290801 executable
-and install pefile to include the game hook regression cases in the Python test
-suite.
+Set ``DTVR_TEST_FULL_EXE`` to a full-game executable from build 27140130,
+27184849, 27290801 or 27366926 and install pefile to include the game hook
+regression cases in the Python test suite.
