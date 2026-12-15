@@ -24,8 +24,9 @@ needed.
    the **Dirt Town** folder if the launcher is still set to the demo.
 4. Click **Detect headset**, choose a render resolution, then **Launch VR**.
    Start at **50–75%** if performance is poor.
-5. Put on your headset and select a site in the main menu. Menus and in-game
-   dialogs appear automatically in VR. Check your tasks on demand.
+5. Put on your headset and select a site in the main menu. Menus, in-game
+   dialogs and the game's HUD appear automatically in VR. Check your tasks on
+   demand.
 
 The launcher remembers your preferences. If the view tilting with the vehicle
 makes you uncomfortable, tick **Lock horizon** to keep the horizon level.

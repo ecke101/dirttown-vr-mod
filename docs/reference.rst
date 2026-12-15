@@ -111,6 +111,13 @@ site's pinned tasks and progress. In the full game, it shows the site's jobs
 when no jobs are pinned. The mod enlarges menu and dialog text while VR is
 enabled. Text fields use your keyboard.
 
+During play the game's HUD follows your view: the machine status, key hints,
+job tracker, action wheel, tool bar and prompts. The action wheel, tool bar and
+prompts keep their place on the screen. Elements in the corners and along the
+edges are enlarged and moved closer to the centre so they stay readable, and
+never cover the middle of the view where the action wheel opens. The game's
+own option to hide the HUD hides it in the headset too.
+
 Point at the panel with your right controller. Use its trigger or primary
 button to click, the other stick to scroll, and the pointing controller's
 secondary button to go back. The pointer follows your hand-swap setting.
@@ -130,10 +137,14 @@ threshold, hand swapping, axis inversion or per-profile OpenXR component
 bindings there. Restart the game after editing. Controller input is released
 when tracking input becomes inactive, VR loses focus, or updates go stale.
 
-The ``[headset_ui]`` section adjusts the main menu, dialogs and task card.
+The ``[headset_ui]`` section adjusts the main menu, dialogs, task card and HUD.
 ``panel_distance`` sets the distance in metres (0.75–4.0, default 1.65).
-``panel_scale`` multiplies the panel size (0.5–2.0, default 1.0). Changes
-take effect on the next launch.
+``panel_scale`` multiplies the panel size (0.5–2.0, default 1.0).
+``hud_zoom`` enlarges the HUD's corner and edge elements (1.0–3.0, default
+1.3). ``hud_spread`` sets how far from the centre they sit, as a share of
+their screen position (0.3–1.0, default 0.65). Groups move farther apart
+when needed to avoid overlapping.
+Changes take effect on the next launch.
 
 The ``[game_tuning]`` section overrides the game's own camera and machine
 values as they load, one ``name = number`` per line. Dotted names change camera
