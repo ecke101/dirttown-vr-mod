@@ -61,6 +61,19 @@ FULL_27290801 = {
     "playUi": 0x899EF0, "finalizeUi": 0x178DBF0,
     "taskWidget": 0x1242120, "selectTool": 0xCAE900, "bindingDefaults": 0xA190,
 }
+FULL_27366926 = {
+    "render": 0xC5B4A0, "vertex": 0x13D7A20, "fragment": 0x13D7AE0,
+    "projection": 0xE6150, "resize": 0xC1EDD0, "submit": 0x150F980,
+    "analog": 0x10C10, "onFoot": 0xCB9F80, "findLoader": 0xCBA200,
+    "findDozer": 0xCB96C0, "play1": 0x8E7590, "play2": 0x980050,
+    "targets": 0xC1EB40, "view": 0xC3DF90, "walkerLookup": 0xCA6120,
+    "loaderLookup": 0xCA52F0, "dozerLookup": 0xCA30F0,
+    "sdlInit": 0x13A16D0, "sdlPopulate": 0x139C9A0,
+    "drawUi": 0x188BCD0, "uiNewFrame": 0x188A7C0,
+    "syncUiScale": 0x93A420, "setUiScale": 0x12FF7C0,
+    "playUi": 0x909040, "finalizeUi": 0x1803730,
+    "taskWidget": 0x12B1C20, "selectTool": 0xD15E80, "bindingDefaults": 0xA1D0,
+}
 
 # Each row describes a verified SDL API slot. The first two operands belong
 # to its wrapper (dispatch and initialization). The last two belong to the
@@ -157,22 +170,35 @@ def emit_signature(name, signature):
     print("\n".join(lines or ["    {}"]) + "};\n")
 
 
+def emit_changes(build, image, routines, baseline):
+    code = {name: image.fingerprint(rva) for name, rva in routines.items()}
+    for name, signature in code.items():
+        if signature == baseline.get(name):
+            continue
+        if name in ("sdlInit", "sdlPopulate"):
+            raise ValueError(f"SDL table initialization changed in build {build}")
+        emit_signature(f"build{build}" + name[0].upper() + name[1:] + "Code", signature)
+    return code
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("demo", type=Path, help="Dirt Town Demo Steam build 26690600")
     parser.add_argument("full", type=Path, help="Dirt Town Steam build 27140130")
     parser.add_argument("full_27184849", type=Path, help="Dirt Town Steam build 27184849")
     parser.add_argument("full_27290801", type=Path, help="Dirt Town Steam build 27290801")
+    parser.add_argument("full_27366926", type=Path, help="Dirt Town Steam build 27366926")
     args = parser.parse_args()
     demo = Image(args.demo, "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
     full = Image(args.full, "2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee")
     updated = Image(args.full_27184849, "7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140")
-    current = Image(args.full_27290801, "669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1")
+    previous = Image(args.full_27290801, "669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1")
+    current = Image(args.full_27366926, "c8569b9d05f75550d7adc4ef868e2826fe792bcf194290c20979ca76e01acf35")
     demo_code = {name: demo.fingerprint(rva) for name, rva in DEMO.items()}
     full_code = {name: full.fingerprint(rva) for name, rva in FULL.items()}
     print("""#pragma once
 
-// Generated from Demo build 26690600 and full-game builds 27140130, 27184849 and 27290801.
+// Generated from Demo build 26690600 and full-game builds 27140130, 27184849, 27290801 and 27366926.
 // The masks skip four-byte RIP-relative operands and branches leaving a
 // function. All other bytes, including stack/object offsets and branches
 // inside the function, participate in the hash.
@@ -188,22 +214,17 @@ namespace dtvr {""")
 
     if not {"sdlInit", "sdlPopulate"} <= common:
         raise ValueError("SDL table initialization differs between the reference builds")
-    for build, image, routines in ((27184849, updated, FULL_27184849),
-                                   (27290801, current, FULL_27290801)):
-        for name, rva in routines.items():
-            signature = image.fingerprint(rva)
-            if signature == full_code.get(name):
-                continue
-            if name in ("sdlInit", "sdlPopulate"):
-                raise ValueError(f"SDL table initialization changed in build {build}")
-            emit_signature(f"build{build}" + name[0].upper() + name[1:] + "Code", signature)
+    emit_changes(27184849, updated, FULL_27184849, full_code)
+    previous_code = emit_changes(27290801, previous, FULL_27290801, full_code)
+    emit_changes(27366926, current, FULL_27366926, previous_code)
     rows = []
     identities = set()
     for name, slot, dispatch, initialize, source, store, indirect in SDL_APIS:
         profiles = []
         for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60),
                                        (updated, FULL_27184849, 0x1B5D040),
-                                       (current, FULL_27290801, 0x1BAFD80)):
+                                       (previous, FULL_27290801, 0x1BAFD80),
+                                       (current, FULL_27366926, 0x1C29DE0)):
             init, populate = routines["sdlInit"], routines["sdlPopulate"]
             wrapper = image.pointer(table + slot * 8)
             if (image.relative(init + 0x106) != table or image.relative(init + 0xa8) != table

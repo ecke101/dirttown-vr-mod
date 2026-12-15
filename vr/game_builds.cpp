@@ -255,6 +255,7 @@ struct GameProfile {
     bool analogHasBindingGroup = false;
     uint32_t seatedDozerCall = 0;
     std::array<uint32_t, 4> dozerStickBindingRows{};
+    int32_t secondLoaderLookupDelta = 0;
 };
 
 constexpr GameProfile profiles[]{
@@ -310,6 +311,21 @@ constexpr GameProfile profiles[]{
      {fullViewSize, 0x138, 0xb88, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e48, 0xa58},
      {0x1b23f, 0xd00, 0x5f28, 0x5e58, 0x16788, 0x16768, 0x24c0, 0x16be0, 0x119e0, 0x23c8},
      true, 0x66f7, {0x12b0, 0x1318, 0x1380, 0x13e8}},
+    {GameEdition::full, // 27366926
+     build27366926RenderCode, fullResizeCode, build27290801TargetsCode, build27366926ViewCode,
+     build27290801SubmitCode,
+     build27290801AnalogCode, build27366926OnFootCode, build27366926WalkerLookupCode,
+     build27366926FindLoaderCode, build27366926FindDozerCode, build27366926SelectToolCode,
+     build27366926Play1Code, build27366926Play2Code, build27366926PlayUiCode,
+     build27290801SyncUiScaleCode, build27290801TaskWidgetCode,
+     build27290801BindingDefaultsCode,
+     0x2e1, 0x153, 0x74a, 0x3b09,
+     0x8f67, 0x9c87, 0x12631, 0xa5b, 0xa55,
+     0xc1, 0xf9,
+     {0x680, 0x6e8, 0x1450, 0x14b8},
+     {fullViewSize, 0x138, 0xb88, 0x140, 0x154ec, 0x15110, 0x11800, 0x11808, 0x117e0, 0xa58},
+     {0x1b22f, 0xcf0, 0x5f48, 0x5e78, 0x16128, 0x16108, 0x24c0, 0x16580, 0x11380, 0x23c8},
+     true, 0x6917, {0x12b0, 0x1318, 0x1380, 0x13e8}, -0x440},
 };
 
 void checkBinding(const GameImage& image, uint32_t row, std::string_view name, uint8_t channel) {
@@ -421,7 +437,13 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
                       "walker collection lookup");
         const auto loader = image.relative(build.findLoader + 0x14);
         checkFunction(image, loader, fullLoaderLookupCode, "loader collection lookup");
-        checkTarget(image, build.findLoader + 0x39, loader, "second loader collection");
+        // Earlier builds share one lookup. Build 27366926 has two copies with
+        // identical fingerprints, as do several unrelated machine lookups.
+        const auto secondLoader = image.relative(build.findLoader + 0x39);
+        if (int64_t(secondLoader) - loader != profile.secondLoaderLookupDelta)
+            throw std::runtime_error("Unexpected second loader collection target");
+        if (secondLoader != loader)
+            checkFunction(image, secondLoader, fullLoaderLookupCode, "second loader collection lookup");
         checkFunction(image, image.relative(build.findDozer + 0x8), fullDozerLookupCode,
                       "dozer collection lookup");
     }
