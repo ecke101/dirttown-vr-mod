@@ -213,6 +213,25 @@ void verifyHudReplay() {
             "HUD replay changed the original viewport or cropped the arranged overlay");
 }
 
+void verifyUiFocus() {
+    using namespace dtvr;
+    std::array<uint8_t, 0x30 + 0xcb> context{};
+    PanelLayout panel{};
+    require(!uiCapturesInput(nullptr, false) && !uiCapturesInput(context.data(), false, &panel),
+            "A passive gameplay HUD blocked controllers");
+    require(uiCapturesInput(nullptr, true), "A pause menu without a VR panel leaked input");
+    for (unsigned flag : {0xc8, 0xc9, 0xca}) {
+        context[0x30 + flag] = 1;
+        require(uiCapturesInput(context.data(), false) &&
+                    uiCapturesInput(context.data(), false, &panel),
+                "A dialog did not block gameplay with and without a panel");
+        context[0x30 + flag] = 0;
+        require(!uiCapturesInput(context.data(), false), "Closing the dialog kept input blocked");
+    }
+    panel.desktop = true;
+    require(uiCapturesInput(nullptr, false, &panel), "Desktop menus lost pointer input");
+}
+
 void verifyHeadsetUi() {
     using namespace dtvr;
     const XrPosef head{{0, 0, 0, 1}, {0, 1.65f, 0}};
@@ -927,6 +946,7 @@ int main() {
         verifyHorizonLock();
         verifyHorizonOffset();
         verifyGameTuning();
+        verifyUiFocus();
         verifyHeadsetUi();
         verifyGameplayHudControl();
         verifyHudReplay();

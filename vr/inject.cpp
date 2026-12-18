@@ -268,8 +268,14 @@ dtvr::ToolBeltView selectBeltTool(void* world, int step) {
     return {full, equipped};
 }
 
+bool gameUiFocused(const dtvr::PanelLayout* panel = nullptr) {
+    const auto* context = *reinterpret_cast<void**>(base + gameBuild.guiContext);
+    return windowFrame.captureInput ||
+           dtvr::uiCapturesInput(context, pauseUiBuilt || windowFrame.pauseMenu, panel);
+}
+
 void updateControllers(bool active, void* world) {
-    if (!active || !controllers || uiInputActive) {
+    if (!active || !controllers || uiInputActive || gameUiFocused()) {
         toolBelt = {};
         tools.reset();
         virtualPad.neutral();
@@ -285,8 +291,7 @@ void updateControllers(bool active, void* world) {
         input.loader = context.loader;
         input.directDozerSticks = gameBuild.directDozerSticks;
         auto pad = dtvr::mapControllers(input, controllers->settings);
-        const int toolStep =
-            toolBelt.update(input, controllers->settings, context.onFoot && !pauseUiBuilt, pad);
+        const int toolStep = toolBelt.update(input, controllers->settings, context.onFoot, pad);
         if (toolBelt.visible())
             tools = selectBeltTool(world, toolStep);
         else
@@ -520,7 +525,7 @@ bool beginGameFrame(void* cmd) {
             log("VR controller input error: %s", e.what());
         }
     }
-    const bool gameplay = frameDraw && xr->focused && !uiInputActive;
+    const bool gameplay = frameDraw && xr->focused && !uiInputActive && !gameUiFocused();
     const bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
     if (gameplayHud.update(gameplay, f6, frameInput,
                            controllers ? controllers->settings : ControllerSettings{}))
@@ -696,7 +701,7 @@ std::vector<dtvr::HudElement> hudElements(void* data, const GuiDrawLists& lists)
 
 void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
     drawUiOriginal(data, cmd, pass, pipeline);
-    if (!data || !pass || !frameDraw || cmd != windowFrame.command || !xr->panel.swapchain)
+    if (!data || !pass || !frameDraw || cmd != windowFrame.command)
         return;
     // ImGui 1.92.9 on both supported editions. Replay only the main viewport.
     auto* viewport = at<void*>(data, 0x38);
@@ -704,12 +709,9 @@ void drawUiHook(void* data, void* cmd, void* pass, void* pipeline) {
         return;
     const GuiDrawLists lists(data);
     windowFrame.pauseMenu = pauseUiBuilt || lists.hasPauseCard();
-    windowFrame.captureInput = windowFrame.pauseMenu;
-    if (void* context = *reinterpret_cast<void**>(base + gameBuild.guiContext))
-        windowFrame.captureInput |= at<uint8_t>(context, 0x30 + 0xc8) ||
-                                    at<uint8_t>(context, 0x30 + 0xc9) ||
-                                    at<uint8_t>(context, 0x30 + 0xca);
-    if ((!pendingCommand.load() && !stereoSubmitted) || !at<int32_t>(data, 0x0c))
+    windowFrame.captureInput = gameUiFocused();
+    if (!xr->panel.swapchain || (!pendingCommand.load() && !stereoSubmitted) ||
+        !at<int32_t>(data, 0x0c))
         return;
     const float width = at<float>(data, 0x28) * at<float>(data, 0x30);
     const float height = at<float>(data, 0x2c) * at<float>(data, 0x34);
@@ -949,8 +951,8 @@ bool submitHook(void* cmd) {
                 panel.reset();
             const bool showStereo =
                 frameDraw && stereoSubmitted && updatedEyes && (!panel || !panel->desktop);
-            const bool interactive = panel && (panel->desktop || windowFrame.captureInput);
-            if (showStereo && taskOpen && !tools && !windowFrame.captureInput && !task &&
+            const bool interactive = gameUiFocused(panel ? &*panel : nullptr);
+            if (showStereo && taskOpen && !tools && !interactive && !task &&
                 siteJobs == SiteJobs::empty) {
                 transfer->showNoTasks();
                 taskOpen = false;
@@ -986,7 +988,7 @@ bool submitHook(void* cmd) {
                 panel ? updateMenuPointer(*panel, quad.space) : std::optional<dtvr::UiPoint>{};
             if (!panel)
                 gameUi.releasePointer();
-            if (uiInputActive) {
+            if (uiInputActive && panel) {
                 dtvr::PadState menuInput;
                 menuInput.keys = gameUi.keys();
                 virtualPad.publish(menuInput);

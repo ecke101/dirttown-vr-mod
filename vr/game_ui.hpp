@@ -6,6 +6,17 @@
 #include <cstring>
 
 namespace dtvr {
+// ImGui 1.92.9 on both verified editions. The desktop game can own input
+// even when the runtime cannot display a second layer or panel capture fails.
+inline bool uiCapturesInput(const void* context, bool pauseMenu, const PanelLayout* panel = nullptr) {
+    if (pauseMenu || (panel && panel->desktop))
+        return true;
+    if (!context)
+        return false;
+    const auto* io = static_cast<const uint8_t*>(context) + 0x30;
+    return io[0xc8] || io[0xc9] || io[0xca]; // WantCaptureMouse, WantCaptureKeyboard, WantTextInput
+}
+
 // The game links SDL 3.4 statically. These are the fields of the SDL GPU and
 // event structs used by the verified dynamic API calls below.
 struct SdlTextureInfo {
