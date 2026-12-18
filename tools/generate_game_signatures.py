@@ -74,6 +74,33 @@ FULL_27366926 = {
     "playUi": 0x909040, "finalizeUi": 0x1803730,
     "taskWidget": 0x12B1C20, "selectTool": 0xD15E80, "bindingDefaults": 0xA1D0,
 }
+FULL_27489676 = {
+    "render": 0xCDD8A0, "vertex": 0x14B02A0, "fragment": 0x14B0360,
+    "projection": 0xEB710, "resize": 0xCA1090, "submit": 0x15E8980,
+    "analog": 0x10980, "onFoot": 0xD3EEE0, "findLoader": 0xD3F160,
+    "findDozer": 0xD3E5D0, "play1": 0x94E450, "play2": 0x9FF1E0,
+    "targets": 0xCA0E00, "view": 0xCC0410, "walkerLookup": 0xD29500,
+    "loaderLookup": 0xD28670, "dozerLookup": 0xD268B0,
+    "sdlInit": 0x1479F50, "sdlPopulate": 0x1475220,
+    "drawUi": 0x1964DD0, "uiNewFrame": 0x19638C0,
+    "syncUiScale": 0x9B8C40, "setUiScale": 0x13D7380,
+    "playUi": 0x985230, "finalizeUi": 0x18DC830,
+    "taskWidget": 0x136E160, "selectTool": 0xDA5E80, "bindingDefaults": 0xA090,
+}
+
+# In generation order: SHA-256, routine RVAs and SDL API table RVA.
+FULL_BUILDS = {
+    27140130: ("2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee",
+               FULL, 0x1AE4F60),
+    27184849: ("7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140",
+               FULL_27184849, 0x1B5D040),
+    27290801: ("669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1",
+               FULL_27290801, 0x1BAFD80),
+    27366926: ("c8569b9d05f75550d7adc4ef868e2826fe792bcf194290c20979ca76e01acf35",
+               FULL_27366926, 0x1C29DE0),
+    27489676: ("90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970",
+               FULL_27489676, 0x1D18EE0),
+}
 
 # Each row describes a verified SDL API slot. The first two operands belong
 # to its wrapper (dispatch and initialization). The last two belong to the
@@ -184,25 +211,27 @@ def emit_changes(build, image, routines, baseline):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("demo", type=Path, help="Dirt Town Demo Steam build 26690600")
-    parser.add_argument("full", type=Path, help="Dirt Town Steam build 27140130")
-    parser.add_argument("full_27184849", type=Path, help="Dirt Town Steam build 27184849")
-    parser.add_argument("full_27290801", type=Path, help="Dirt Town Steam build 27290801")
-    parser.add_argument("full_27366926", type=Path, help="Dirt Town Steam build 27366926")
-    args = parser.parse_args()
-    demo = Image(args.demo, "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
-    full = Image(args.full, "2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee")
-    updated = Image(args.full_27184849, "7de2c8575898322ab337147cba25dfff372b83295862123b93fe945a0c8ca140")
-    previous = Image(args.full_27290801, "669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1")
-    current = Image(args.full_27366926, "c8569b9d05f75550d7adc4ef868e2826fe792bcf194290c20979ca76e01acf35")
+    for build in FULL_BUILDS:
+        key = "full" if build == 27140130 else f"full_{build}"
+        parser.add_argument(key, type=Path, help=f"Dirt Town Steam build {build}")
+    paths = vars(parser.parse_args())
+    demo = Image(paths.pop("demo"), "d8fddd701778b9c4e19ffeedc68243d49bac983c87e6900cc6d14f6997c0e898")
+    images = {}
+    for build, (digest, routines, table) in FULL_BUILDS.items():
+        key = "full" if build == 27140130 else f"full_{build}"
+        images[build] = (Image(paths[key], digest), routines, table)
+    full = images[27140130][0]
     demo_code = {name: demo.fingerprint(rva) for name, rva in DEMO.items()}
     full_code = {name: full.fingerprint(rva) for name, rva in FULL.items()}
-    print("""#pragma once
+    builds = [str(build) for build in FULL_BUILDS]
+    build_list = ", ".join(builds[:-1]) + " and " + builds[-1]
+    print(f"""#pragma once
 
-// Generated from Demo build 26690600 and full-game builds 27140130, 27184849, 27290801 and 27366926.
+// Generated from Demo build 26690600 and full-game builds {build_list}.
 // The masks skip four-byte RIP-relative operands and branches leaving a
 // function. All other bytes, including stack/object offsets and branches
 // inside the function, participate in the hash.
-namespace dtvr {""")
+namespace dtvr {{""")
     common = {name for name, code in demo_code.items() if full_code.get(name) == code}
     for name in demo_code:
         if name in common:
@@ -214,17 +243,17 @@ namespace dtvr {""")
 
     if not {"sdlInit", "sdlPopulate"} <= common:
         raise ValueError("SDL table initialization differs between the reference builds")
-    emit_changes(27184849, updated, FULL_27184849, full_code)
-    previous_code = emit_changes(27290801, previous, FULL_27290801, full_code)
-    emit_changes(27366926, current, FULL_27366926, previous_code)
+    # 27184849 and 27290801 both use the original full game as baseline.
+    previous = full_code
+    for build, (image, routines, _) in images.items():
+        if build != 27140130:
+            baseline = full_code if build == 27290801 else previous
+            previous = emit_changes(build, image, routines, baseline)
     rows = []
     identities = set()
     for name, slot, dispatch, initialize, source, store, indirect in SDL_APIS:
         profiles = []
-        for image, routines, table in ((demo, DEMO, 0x1470280), (full, FULL, 0x1AE4F60),
-                                       (updated, FULL_27184849, 0x1B5D040),
-                                       (previous, FULL_27290801, 0x1BAFD80),
-                                       (current, FULL_27366926, 0x1C29DE0)):
+        for image, routines, table in ((demo, DEMO, 0x1470280), *images.values()):
             init, populate = routines["sdlInit"], routines["sdlPopulate"]
             wrapper = image.pointer(table + slot * 8)
             if (image.relative(init + 0x106) != table or image.relative(init + 0xa8) != table

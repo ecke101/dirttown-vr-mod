@@ -41,6 +41,8 @@ struct GameLayout {
     uint32_t viewSize, colorTarget, normalTarget, renderWidth;
     uint32_t playerEntity, machines, loaderCollection, secondLoaderCollection, dozerCollection;
     uint32_t equippedTool;
+    // Relative to the machine in the full game and the dozer in the demo.
+    uint32_t gradeHold, tiltLocked;
 };
 
 struct TaskCardLayout {

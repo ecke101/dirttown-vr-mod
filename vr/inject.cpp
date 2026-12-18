@@ -241,13 +241,9 @@ ControlContext controlContext(void* world) {
     auto findDozer = reinterpret_cast<void* (*)(void*, void*)>(base + gameBuild.findDozer);
     if (void* dozer = findDozer(world, machine)) {
         context.dozer = true;
-        if (gameBuild.edition == dtvr::GameEdition::full) {
-            context.gradeHold = at<uint8_t>(machine, 0x5bc) != 0;
-            context.tiltLocked = at<uint8_t>(machine, 0x5cc) != 0;
-        } else {
-            context.gradeHold = at<uint8_t>(dozer, 0xe10) != 0;
-            context.tiltLocked = at<uint8_t>(dozer, 0xe19) != 0;
-        }
+        auto* state = gameBuild.edition == dtvr::GameEdition::full ? machine : dozer;
+        context.gradeHold = at<uint8_t>(state, layout.gradeHold) != 0;
+        context.tiltLocked = at<uint8_t>(state, layout.tiltLocked) != 0;
     }
     return context;
 }

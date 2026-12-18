@@ -17,6 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BINARY=ROOT/'.local/vr/bin'/('dirttown-vr.exe' if sys.platform=='win32' else 'dirttown-vr')
 FULL_27290801 = '669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1'
 FULL_27366926 = 'c8569b9d05f75550d7adc4ef868e2826fe792bcf194290c20979ca76e01acf35'
+FULL_27489676 = '90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970'
 
 
 @unittest.skipUnless(BINARY.is_file(),'Build the native launcher first')
@@ -144,6 +145,7 @@ class NativeLauncherTests(unittest.TestCase):
                 (0x1b5d040, 0x1cafa58, 0x1cb0368),
             FULL_27290801: (0x1bafd80, 0x1ce09f8, 0x1ce1308),
             FULL_27366926: (0x1c29de0, 0x1d624f8, 0x1d62e08),
+            FULL_27489676: (0x1d18ee0, 0x1e5e3d8, 0x1e5ece8),
         }
         digest = hashlib.sha256(reference).hexdigest()
         self.assertIn(digest, builds, 'Expected a supported reference full game')
@@ -170,6 +172,33 @@ class NativeLauncherTests(unittest.TestCase):
                 self.assertIn(error, result['error'])
 
     @unittest.skipUnless(os.environ.get('DTVR_TEST_FULL_EXE'), 'requires the reference full game')
+    def test_vehicle_binding_channels(self):
+        from pefile import PE
+
+        reference = Path(os.environ['DTVR_TEST_FULL_EXE']).read_bytes()
+        # Default binding rows grew from 0x68 to 0x70 bytes in staging3.
+        builds = {
+            FULL_27290801: (0x1BC4AC0, 0x680, 0x1318),
+            FULL_27366926: (0x1C3EA80, 0x680, 0x1318),
+            FULL_27489676: (0x1D2DCC0, 0x700, 0x1420),
+        }
+        digest = hashlib.sha256(reference).hexdigest()
+        if digest not in builds:
+            self.skipTest('requires a build with grouped vehicle bindings')
+        table, lift, steer = builds[digest]
+        pe = PE(data=reference, fast_load=True)
+        self.addCleanup(pe.close)
+        game = self.root / 'Game'
+        game.mkdir()
+        for row, name in ((lift, 'loader.lift'), (steer, 'dozer.steer')):
+            with self.subTest(binding=name):
+                image = bytearray(reference)
+                image[pe.get_offset_from_rva(table + row + 0x2a)] ^= 1
+                (game / 'dirttown.exe').write_bytes(image)
+                result = self.call('hook-test', '--game', str(game), success=False)
+                self.assertIn('Changed vehicle binding: ' + name, result['error'])
+
+    @unittest.skipUnless(os.environ.get('DTVR_TEST_FULL_EXE'), 'requires the reference full game')
     def test_vehicle_lookup_identity(self):
         from pefile import PE
 
@@ -177,13 +206,14 @@ class NativeLauncherTests(unittest.TestCase):
         # Nearby machine lookups have identical fingerprints. Redirecting a
         # masked call or jump to one of them must still fail validation.
         builds = {
-            FULL_27290801: (0x899EF0 + 0x66F7, 0xC51BE0, 0xC50CC0 + 0x39, 0xC3B2F0),
-            FULL_27366926: (0x909040 + 0x6917, 0xCB96A0, 0xCBA200 + 0x39, 0xCA52F0),
+            FULL_27290801: (0x899EF0 + 0x66F7, 0xC51BE0, 0xC50CC0 + 0x39, 0xC3B2F0, None),
+            FULL_27366926: (0x909040 + 0x6917, 0xCB96A0, 0xCBA200 + 0x39, 0xCA52F0, 0xCA4EB0),
+            FULL_27489676: (0x985230 + 0x6BC0, 0xD3E5B0, 0xD3F160 + 0x39, 0xD28670, 0xD28230),
         }
         digest = hashlib.sha256(reference).hexdigest()
         if digest not in builds:
-            self.skipTest('requires build 27290801 or 27366926')
-        dozer, wrong_dozer, loader, wrong_loader = builds[digest]
+            self.skipTest('requires build 27290801, 27366926 or 27489676')
+        dozer, wrong_dozer, loader, wrong_loader, second_lookup = builds[digest]
         pe = PE(data=reference, fast_load=True)
         self.addCleanup(pe.close)
         game = self.root / 'Game'
@@ -198,10 +228,10 @@ class NativeLauncherTests(unittest.TestCase):
                 result = self.call('hook-test', '--game', str(game), success=False)
                 self.assertIn(error, result['error'])
 
-        if digest == FULL_27366926:
+        if second_lookup is not None:
             # The second collection now has its own copy of the lookup code.
             image = bytearray(reference)
-            image[pe.get_offset_from_rva(0xCA4EB0)] ^= 1
+            image[pe.get_offset_from_rva(second_lookup)] ^= 1
             (game / 'dirttown.exe').write_bytes(image)
             result = self.call('hook-test', '--game', str(game), success=False)
             self.assertIn('Changed second loader collection lookup', result['error'])
