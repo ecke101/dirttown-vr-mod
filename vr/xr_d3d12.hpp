@@ -96,6 +96,62 @@ struct Eye {
     ComPtr<ID3D11Resource> wrappedTarget;
 };
 
+// Eye rendering and D3D11On12 copies use the same direct queue. A failed
+// wait retires this fence with the session, including any late event signal.
+class FrameFence {
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Fence> fence;
+    HANDLE event = nullptr;
+    uint64_t value = 0;
+    bool pending = false, signaled = false;
+
+  public:
+    FrameFence() = default;
+    FrameFence(const FrameFence&) = delete;
+    FrameFence& operator=(const FrameFence&) = delete;
+    ~FrameFence() {
+        if (event)
+            CloseHandle(event);
+    }
+    void setup(ID3D12Device* device, ID3D12CommandQueue* direct) {
+        queue = direct;
+        check_hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
+                 "Create VR frame fence");
+        event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!event)
+            throw std::runtime_error("Create VR frame fence event failed");
+    }
+    bool inFlight() const {
+        return pending;
+    }
+    void wait(DWORD timeout = 10000) {
+        pending = true;
+        signaled = false;
+        check_hr(queue->Signal(fence.Get(), ++value), "Signal VR frame");
+        signaled = true;
+        auto completed = fence->GetCompletedValue();
+        if (completed < value) {
+            check_hr(fence->SetEventOnCompletion(value, event), "Wait for VR frame");
+            if (WaitForSingleObject(event, timeout) != WAIT_OBJECT_0)
+                throw std::runtime_error("VR frame GPU wait failed or timed out");
+            completed = fence->GetCompletedValue();
+        }
+        if (completed == UINT64_MAX || completed < value)
+            throw std::runtime_error("GPU did not complete VR frame");
+        pending = false;
+    }
+    bool safeToDestroy() {
+        if (!pending)
+            return true;
+        // UINT64_MAX indicates device removal. It permits teardown only.
+        if (fence->GetCompletedValue() >= value)
+            return true;
+        if (!signaled)
+            signaled = SUCCEEDED(queue->Signal(fence.Get(), value));
+        return false;
+    }
+};
+
 // Standard OpenXR loader, native Windows or Proton on Linux.
 // The loader is an unmodified, pinned Khronos redistributable.
 class XrBridge {
@@ -127,10 +183,8 @@ class XrBridge {
     ComPtr<ID3D11DeviceContext> context11;
     ComPtr<ID3D11On12Device> on12;
     ComPtr<ID3D11Query> interopQuery;
-    ComPtr<ID3D12CommandQueue> interopQueue;
-    ComPtr<ID3D12Fence> interopFence;
-    HANDLE interopEvent = nullptr;
-    uint64_t interopValue = 0;
+    FrameFence gpu;
+    bool sharedCopyPending = false;
     bool running = false, quit = false, visible = false, frameBegun = false;
     bool stereoReady = false, headFromEyes = false;
     bool focused = false, picoControllerProfile = false, eyeGazeSupported = false;
@@ -248,6 +302,7 @@ class XrBridge {
         return std::max(D3D_FEATURE_LEVEL_11_0, requirements.minFeatureLevel);
     }
     void bind(ID3D12Device* device, ID3D12CommandQueue* queue, float resolutionScale = 0.5f) {
+        gpu.setup(device, queue);
         const auto actual = device->GetAdapterLuid();
         if (tryUnspecifiedAdapter)
             std::printf(
@@ -480,9 +535,21 @@ class XrBridge {
         check_xr(xrReleaseSwapchainImage(target.swapchain, &release), "Release OpenXR image");
         target.ready = false;
     }
+    bool gpuPending() const {
+        return gpu.inFlight() || sharedCopyPending;
+    }
+    bool safeToDestroy() {
+        if (!gpu.safeToDestroy())
+            return false;
+        if (!sharedCopyPending)
+            return true;
+        BOOL done = FALSE;
+        const auto status = context11->GetData(interopQuery.Get(), &done, sizeof(done), 0);
+        return (status == S_OK && done) || FAILED(device11->GetDeviceRemovedReason());
+    }
     void endFrame(bool stereo, const XrCompositionLayerQuad* quad = nullptr,
                   unsigned updatedEyes = bothEyes) {
-        if (!frameBegun)
+        if (!frameBegun || quit || gpuPending())
             return;
         std::array<XrCompositionLayerProjectionView, 2> projections{
             {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -552,12 +619,6 @@ class XrBridge {
             check_hr(device11->CreateQuery(&query, &interopQuery), "Create D3D11 completion query");
         }
         std::printf("D3D11 transfer backend: %s\n", on12 ? "D3D11On12" : "shared NT textures");
-        interopQueue = queue;
-        check_hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&interopFence)),
-                 "Create interop fence");
-        interopEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!interopEvent)
-            throw std::runtime_error("Create interop fence event failed");
     }
     void createInteropTarget(ID3D12Device* device, Eye& eye) {
         D3D12_RESOURCE_DESC desc{};
@@ -632,6 +693,7 @@ class XrBridge {
                 on12->ReleaseWrappedResources(&resource, 1);
         }
         if (!on12) {
+            sharedCopyPending = true;
             context11->End(interopQuery.Get());
             context11->Flush();
             BOOL complete = FALSE;
@@ -645,17 +707,11 @@ class XrBridge {
                 if (!complete)
                     Sleep(1);
             }
+            sharedCopyPending = false;
             return;
         }
         context11->Flush();
-        check_hr(interopQueue->Signal(interopFence.Get(), ++interopValue),
-                 "Signal D3D11 eye transfer");
-        if (interopFence->GetCompletedValue() < interopValue) {
-            check_hr(interopFence->SetEventOnCompletion(interopValue, interopEvent),
-                     "Wait for D3D11 eye transfer");
-            if (WaitForSingleObject(interopEvent, 10000) != WAIT_OBJECT_0)
-                throw std::runtime_error("D3D11 eye transfer timed out");
-        }
+        gpu.wait();
     }
     ~XrBridge() {
         if (session && xrDestroySession) {
@@ -672,8 +728,6 @@ class XrBridge {
         }
         if (instance && xrDestroyInstance)
             xrDestroyInstance(instance);
-        if (interopEvent)
-            CloseHandle(interopEvent);
         if (loader)
             FreeLibrary(loader);
     }

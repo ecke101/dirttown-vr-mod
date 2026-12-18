@@ -361,8 +361,24 @@ void resizeHook(void* renderer, uint32_t width, uint32_t height, float scale) {
     }
     resizeOriginal(renderer, width, height, scale);
 }
+void retireVrSession() {
+    if (xr) {
+        xr->quit = true;
+        if (!xr->safeToDestroy())
+            return; // Keep images and allocators alive while the desktop game runs.
+    }
+    controllers.reset();
+    transfer.reset();
+    xr.reset();
+    retryAfter = GetTickCount64() + 2000;
+}
+
 bool beginGameFrame(void* cmd) {
     using namespace dtvr;
+    if (xr && xr->quit) {
+        retireVrSession();
+        return false;
+    }
     if (xr && xr->frameBegun)
         return frameDraw;
     if (GetTickCount64() < retryAfter)
@@ -541,7 +557,7 @@ void resetVrFrame(const char* operation, const std::exception& error) {
     updatedEyes = 0;
     vrRenderer = nullptr;
     log("%s: %s", operation, error.what());
-    if (xr && xr->frameBegun) {
+    if (xr && xr->frameBegun && !xr->gpuPending()) {
         try {
             xr->endFrame(false);
         } catch (const std::exception& e) {
@@ -552,10 +568,7 @@ void resetVrFrame(const char* operation, const std::exception& error) {
         if (!xr->quit && xr->running)
             return;
     }
-    controllers.reset();
-    transfer.reset();
-    xr.reset();
-    retryAfter = GetTickCount64() + 2000;
+    retireVrSession();
 }
 
 bool acquireWindowHook(void* cmd, void* window, void** texture, uint32_t* width, uint32_t* height) {
@@ -923,7 +936,7 @@ bool submitHook(void* cmd) {
     if (!present && windowFrame.command)
         return result;
     try {
-        if (xr && xr->frameBegun) {
+        if (xr && xr->frameBegun && !xr->quit) {
             if (!result || (panel && !panel->desktop && !stereoSubmitted))
                 panel.reset();
             const bool showStereo =

@@ -3,6 +3,39 @@
 #include <io.h>
 
 using namespace dtvr;
+static void verifyGpuTimeout(ID3D12Device* device, ID3D12CommandQueue* queue, EyeTransfer& transfer) {
+    XrBridge stalled;
+    stalled.gpu.setup(device, queue);
+    ComPtr<ID3D12Fence> gate;
+    check_hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)), "Create gate");
+    check_hr(queue->Wait(gate.Get(), 1), "Stall test queue");
+    bool timedOut = false;
+    try {
+        stalled.gpu.wait(0);
+    } catch (const std::runtime_error&) {
+        timedOut = true;
+    }
+    const bool retained = stalled.gpuPending() && !stalled.safeToDestroy();
+    check_hr(gate->Signal(1), "Resume test queue");
+    if (!timedOut || !retained)
+        throw std::runtime_error("Unfinished VR work was not retained after timeout");
+    const auto start = GetTickCount64();
+    while (!stalled.safeToDestroy()) {
+        if (GetTickCount64() - start > 10000)
+            throw std::runtime_error("Completed VR work still blocks teardown");
+        Sleep(1);
+    }
+    // A late signal allows teardown, never another recording on the failed session.
+    try {
+        transfer.submit(stalled, false);
+        throw std::runtime_error("Reused a timed-out VR frame");
+    } catch (const std::runtime_error& error) {
+        if (std::strcmp(error.what(), "Previous VR frame is still in flight"))
+            throw;
+    }
+    std::puts("GPU timeout and deferred teardown: passed");
+}
+
 static int testEyeTransfer(bool useD3D11, bool antialiasing) {
     try {
         ComPtr<ID3D12Device> device;
@@ -12,6 +45,7 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
         D3D12_COMMAND_QUEUE_DESC q{};
         check_hr(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Create test queue");
         XrBridge xr;
+        xr.gpu.setup(device.Get(), queue.Get());
         xr.useD3D11 = useD3D11;
         xr.format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         xr.renderWidth = 48;
@@ -90,6 +124,8 @@ static int testEyeTransfer(bool useD3D11, bool antialiasing) {
                  "Create test commands");
         EyeTransfer transfer;
         transfer.setup(queue.Get(), xr);
+        if (!antialiasing)
+            verifyGpuTimeout(device.Get(), queue.Get(), transfer);
         EyeSchedule schedule;
         transfer.prepareFrame(48, 40, schedule, antialiasing);
         float colours[2][4] = {{.5f, 0, 0, 1}, {0, 0, .25f, 1}};

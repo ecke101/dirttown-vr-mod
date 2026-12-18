@@ -20,9 +20,6 @@ class EyeTransfer {
     std::array<ComPtr<ID3D12Resource>, 2> copies;
     ComPtr<ID3D12Resource> uiCopy;
     DXGI_FORMAT uiSourceFormat = DXGI_FORMAT_UNKNOWN;
-    ComPtr<ID3D12Fence> fence;
-    HANDLE event = nullptr;
-    uint64_t value = 0;
     uint32_t rtvStride = 0, srvStride = 0;
     std::array<uint32_t, 2> descriptorStart{};
     uint32_t panelDescriptorStart = 0;
@@ -41,11 +38,6 @@ class EyeTransfer {
                                            nullptr, IID_PPV_ARGS(&commands)),
                  "Create VR commands");
         check_hr(commands->Close(), "Close VR command list");
-        check_hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)),
-                 "Create VR fence");
-        event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!event)
-            throw std::runtime_error("Create VR fence event failed");
         D3D12_DESCRIPTOR_RANGE range{};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = 1;
@@ -281,6 +273,8 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
     void submit(XrBridge& xr, bool stereo = true, const PanelLayout* panel = nullptr,
                 std::optional<UiPoint> cursor = {}, bool pressed = false,
                 std::optional<ToolBeltView> tools = {}, unsigned updatedEyes = bothEyes) {
+        if (xr.gpuPending())
+            throw std::runtime_error("Previous VR frame is still in flight");
         check_hr(allocator->Reset(), "Reset eye allocator");
         check_hr(commands->Reset(allocator.Get(), pipeline.Get()), "Reset eye commands");
         // A failed recording must leave the allocator reusable on the next frame.
@@ -329,16 +323,7 @@ float4 ps(Vertex v):SV_Target {return float4(image.SampleLevel(imageSampler,v.uv
         check_hr(commands->Close(), "Close eye blit commands");
         ID3D12CommandList* lists[] = {commands.Get()};
         queue->ExecuteCommandLists(1, lists);
-        check_hr(queue->Signal(fence.Get(), ++value), "Signal game eye rendering");
-        if (fence->GetCompletedValue() < value) {
-            check_hr(fence->SetEventOnCompletion(value, event), "Wait for game eye rendering");
-            if (WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
-                throw std::runtime_error("Game VR GPU timeout");
-        }
-    }
-    ~EyeTransfer() {
-        if (event)
-            CloseHandle(event);
+        xr.gpu.wait();
     }
 };
 } // namespace dtvr
