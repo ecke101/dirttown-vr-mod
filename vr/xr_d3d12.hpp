@@ -124,11 +124,14 @@ class FrameFence {
     bool inFlight() const {
         return pending;
     }
-    void wait(DWORD timeout = 10000) {
+    HRESULT markSubmitted() {
         pending = true;
-        signaled = false;
-        check_hr(queue->Signal(fence.Get(), ++value), "Signal VR frame");
-        signaled = true;
+        const auto result = queue->Signal(fence.Get(), ++value);
+        signaled = SUCCEEDED(result);
+        return result;
+    }
+    void wait(DWORD timeout = 10000) {
+        check_hr(markSubmitted(), "Signal VR frame");
         auto completed = fence->GetCompletedValue();
         if (completed < value) {
             check_hr(fence->SetEventOnCompletion(value, event), "Wait for VR frame");
@@ -513,6 +516,17 @@ class XrBridge {
     bool updateTrackingOrigin() {
         return trackingOrigin.update(head, viewStateFlags, frame.predictedDisplayTime, headFromEyes);
     }
+    // A failed wait or release leaves image ownership uncertain. Retire the
+    // session before another frame can reuse it or retry the same release.
+    void checkFrameResult(XrResult result, const char* operation) {
+        if (XR_FAILED(result) || result == XR_TIMEOUT_EXPIRED) {
+            quit = true;
+            frameBegun = false;
+            if (result == XR_TIMEOUT_EXPIRED)
+                throw std::runtime_error("OpenXR image wait timed out");
+            check_xr(result, operation);
+        }
+    }
     void acquireImage(Eye& target) {
         XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         check_xr(xrAcquireSwapchainImage(target.swapchain, &acquireInfo, &target.runtimeAcquired),
@@ -520,7 +534,7 @@ class XrBridge {
         target.acquired = useD3D11 ? 0 : target.runtimeAcquired;
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         wait.timeout = XR_INFINITE_DURATION;
-        check_xr(xrWaitSwapchainImage(target.swapchain, &wait), "Wait for OpenXR image");
+        checkFrameResult(xrWaitSwapchainImage(target.swapchain, &wait), "Wait for OpenXR image");
         target.ready = true;
     }
     void acquire(unsigned mask = bothEyes) {
@@ -532,7 +546,8 @@ class XrBridge {
         if (!target.ready)
             return;
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        check_xr(xrReleaseSwapchainImage(target.swapchain, &release), "Release OpenXR image");
+        checkFrameResult(xrReleaseSwapchainImage(target.swapchain, &release),
+                         "Release OpenXR image");
         target.ready = false;
     }
     bool gpuPending() const {
@@ -583,7 +598,7 @@ class XrBridge {
         end.layers = end.layerCount ? layers.data() : nullptr;
         const auto result = xrEndFrame(session, &end);
         frameBegun = false;
-        check_xr(result, "Submit VR frame");
+        checkFrameResult(result, "Submit VR frame");
         ++frameCount;
     }
     void createD3D11Interop(ID3D12Device* device, ID3D12CommandQueue* queue) {

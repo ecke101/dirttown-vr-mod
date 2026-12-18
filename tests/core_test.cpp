@@ -379,6 +379,42 @@ void verifyToolBelt() {
     require(nextTool({false, 0}, -1) == 4 && nextTool({false, 4}, 1) == 0,
             "The demo belt did not wrap between its first and last tools");
 }
+void verifyFrameCleanup() {
+    using namespace dtvr;
+    for (bool panel : {false, true}) {
+        XrBridge xr;
+        xr.running = xr.frameBegun = true;
+        (panel ? xr.panel : xr.eyes[1]).ready = true;
+        xr.xrReleaseSwapchainImage = [](XrSwapchain, const XrSwapchainImageReleaseInfo*) {
+            return XR_ERROR_SESSION_LOST;
+        };
+        bool failed = false;
+        try {
+            xr.endFrame(false);
+        } catch (const std::runtime_error&) {
+            failed = true;
+        }
+        require(failed && xr.quit && !xr.frameBegun,
+                "A failed image release left the session in a started frame");
+        xr.endFrame(false); // Cleanup must not retry a release on the lost session.
+    }
+
+    XrBridge xr;
+    xr.running = xr.frameBegun = true;
+    xr.xrAcquireSwapchainImage = [](XrSwapchain, const XrSwapchainImageAcquireInfo*, uint32_t*) {
+        return XR_SUCCESS;
+    };
+    xr.xrWaitSwapchainImage = [](XrSwapchain, const XrSwapchainImageWaitInfo*) {
+        return XR_ERROR_INSTANCE_LOST;
+    };
+    try {
+        xr.acquireImage(xr.panel);
+    } catch (const std::runtime_error&) {
+    }
+    require(xr.quit && !xr.frameBegun && !xr.panel.ready,
+            "An interrupted image wait left a reusable session");
+}
+
 void verifyStereoFrameTracking() {
     using namespace dtvr;
     XrBridge xr;
@@ -883,6 +919,7 @@ int main() {
         dtvr::verifyCameraMath();
         dtvr::verifyControllerMapping();
         verifyDefaultDozerSticks();
+        verifyFrameCleanup();
         verifyStereoFrameTracking();
         verifyTrackingOrigin();
         verifyRenderPerformance();

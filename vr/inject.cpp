@@ -364,6 +364,12 @@ void resizeHook(void* renderer, uint32_t width, uint32_t height, float scale) {
 void retireVrSession() {
     if (xr) {
         xr->quit = true;
+        // A failed frame may still have capture copies on the game's list.
+        // Fence the direct queue only after SDL has submitted that list.
+        if (pendingCommand.load())
+            return;
+        if (transfer && !xr->gpuPending())
+            xr->gpu.markSubmitted();
         if (!xr->safeToDestroy())
             return; // Keep images and allocators alive while the desktop game runs.
     }
@@ -548,7 +554,6 @@ void resetVrFrame(const char* operation, const std::exception& error) {
     toolBelt = {};
     tools.reset();
     siteJobs = SiteJobs::unknown;
-    pendingCommand.store(nullptr);
     pendingUiDraw = {};
     frameDraw = stereoSubmitted = false;
     eyeSchedule.invalidate();
@@ -562,11 +567,14 @@ void resetVrFrame(const char* operation, const std::exception& error) {
             xr->endFrame(false);
         } catch (const std::exception& e) {
             log("OpenXR frame cleanup: %s", e.what());
+            xr->quit = true;
         }
         // The game's command buffers can still reference the capture textures.
         xr->trackingOrigin.reset();
-        if (!xr->quit && xr->running)
+        if (!xr->quit && xr->running) {
+            pendingCommand.store(nullptr);
             return;
+        }
     }
     retireVrSession();
 }
@@ -1211,6 +1219,7 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
         auto state = (usage & 1) ? shaderResourceState : D3D12_RESOURCE_STATE_RENDER_TARGET;
         try {
             transfer->capture(i, list, resource, state);
+            pendingCommand.store(cmd);
             if (antialiasing) {
                 void* normalContainer = at<void*>(renderer, layout.normalTarget);
                 auto* normals = nativeTexture(normalContainer);
@@ -1231,7 +1240,6 @@ void renderStereo(void* renderer, void* cmd, void* world, const void* camera, fl
             throw;
         }
     }
-    pendingCommand.store(cmd);
 }
 void renderHook(void* renderer, void* cmd, void* world, const void* camera, float time,
                 void* extra) {
