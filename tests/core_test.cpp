@@ -9,6 +9,7 @@
 #include "horizon_lock.hpp"
 #include "look_input.hpp"
 #include "game_tuning.hpp"
+#include "mod_loader.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -26,6 +27,50 @@ XrResult XRAPI_CALL captureProjection(XrSession, const XrFrameEndInfo* end) {
         return XR_ERROR_LAYER_INVALID;
     std::copy_n(layer->views, 2, submittedProjections.begin());
     return XR_SUCCESS;
+}
+
+void verifyModLoaderUi() {
+    using namespace dtvr;
+    struct Fixture {
+        uint32_t rva, mouse, hud, late, page;
+        bool classic;
+    };
+    // The classic kit locates the HUD and mouse by their linked destinations.
+    // Use synthetic sites for those two instructions, as their offsets can vary.
+    const Fixture fixtures[] = {
+        {0x7c18b0, 0x5300, 0x8db0, 0x8de6, 0x2804000, true},
+        {0x899ef0, 0x5910, 0x8e21, 0x8e66, 0x4000000, false},
+        {0x909040, 0x5aa0, 0xf357, 0x91b6, 0x4500000, false},
+        {0x985230, 0x5d60, 0xf61a, 0x94c6, 0x4800000, false},
+    };
+    for (const auto& f : fixtures) {
+        const unsigned length = f.classic ? 8 : 7;
+        std::string original(0x10000, '\0');
+        original[f.hud] = original[f.late] = '\xe8';
+        original.replace(f.mouse, length, f.classic ? "\x40\x3a\xb4\x24\x90\x02\0\0"
+                                                     : "\x3a\x9c\x24\xf0\x02\0\0",
+                         length);
+        auto patched = original;
+        auto branch = [&](uint32_t at, char opcode, uint32_t entry) {
+            patched[at] = opcode;
+            const uint32_t displacement = f.page + entry - (f.rva + at + 5);
+            std::memcpy(patched.data() + at + 1, &displacement, 4);
+        };
+        branch(f.hud, '\xe8', 0x40);
+        branch(f.late, '\xe8', f.classic ? 0x3c0 : 0x60);
+        const auto callsOnly = patched;
+        branch(f.mouse, '\xe9', f.classic ? 0x290 : 0xa0);
+        patched.replace(f.mouse + 5, length - 5, length - 5, '\x90');
+        auto normalized = patched;
+        require(normalizeLoaderUi(f.rva, normalized, original) && normalized == callsOnly,
+                "Mod Loader UI comparison changed more than the mouse instruction");
+        for (auto offset : {f.hud + 1, f.late + 1, f.mouse, f.mouse + 2, f.mouse + length - 1}) {
+            auto invalid = patched;
+            invalid[offset] ^= 1;
+            require(!normalizeLoaderUi(f.rva, invalid, original), "Accepted unrelated UI patch");
+        }
+        require(!normalizeLoaderUi(f.rva + 1, patched, original), "Accepted unknown UI layout");
+    }
 }
 
 void verifyDefaultDozerSticks() {
@@ -970,6 +1015,7 @@ int main() {
     try {
         dtvr::verifyCameraMath();
         dtvr::verifyControllerMapping();
+        verifyModLoaderUi();
         verifyDefaultDozerSticks();
         verifyFrameCleanup();
         verifyStereoFrameTracking();

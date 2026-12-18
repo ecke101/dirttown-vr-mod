@@ -1,9 +1,11 @@
 #include "game_builds.hpp"
+#include "mod_loader.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <picosha2.h>
 
@@ -138,10 +140,7 @@ class GameImage {
     }
 };
 
-bool matches(const GameImage& image, uint32_t rva, const CodeSignature& signature) {
-    if (image.functionSize(rva) != signature.size)
-        return false;
-    std::string code(image.region(rva, signature.size, executable));
+bool matchesCode(std::string code, const CodeSignature& signature) {
     constexpr std::string_view alphabet =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t offset = 0;
@@ -154,6 +153,11 @@ bool matches(const GameImage& image, uint32_t rva, const CodeSignature& signatur
         offset += 4;
     }
     return picosha2::hash256_hex_string(code) == signature.digest;
+}
+
+bool matches(const GameImage& image, uint32_t rva, const CodeSignature& signature) {
+    return image.functionSize(rva) == signature.size &&
+           matchesCode(std::string(image.region(rva, signature.size, executable)), signature);
 }
 
 uint32_t findOptionalFunction(const GameImage& image, const CodeSignature& signature,
@@ -383,7 +387,27 @@ void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& p
     }
 }
 
-GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint32_t renderer) {
+uint32_t findGameplayUi(const GameImage& image, const CodeSignature& signature,
+                        std::string_view modLoaderFile, GameBuild& build) {
+    if (const auto match = findOptionalFunction(image, signature, "gameplay UI"))
+        return match;
+    if (!modLoaderFile.empty() && build.edition == GameEdition::full) {
+        const GameImage disk(modLoaderFile, 0);
+        const auto rva = findFunction(disk, signature, "gameplay UI");
+        if (image.functionSize(rva) == signature.size) {
+            std::string copy(image.region(rva, signature.size, executable));
+            if (normalizeLoaderUi(rva, copy, disk.region(rva, signature.size, executable)) &&
+                matchesCode(std::move(copy), signature)) {
+                build.modLoaderUi = true;
+                return rva;
+            }
+        }
+    }
+    throw std::runtime_error("Missing gameplay UI");
+}
+
+GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint32_t renderer,
+                       std::string_view modLoaderFile) {
     const bool full = profile.edition == GameEdition::full;
     GameBuild build{};
     build.edition = profile.edition;
@@ -413,7 +437,7 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
         throw std::runtime_error("Invalid ImGui context pointer");
     hooks.uiNewFrame = findFunction(image, uiNewFrameCode, "ImGui SDL frame");
     hooks.finalizeUi = findFunction(image, finalizeUiCode, "ImGui frame finalization");
-    const auto playUi = findFunction(image, profile.playUi, "gameplay UI");
+    const auto playUi = findGameplayUi(image, profile.playUi, modLoaderFile, build);
     const auto newFrameOperand = playUi + profile.newFrameCall;
     checkTarget(image, newFrameOperand, hooks.uiNewFrame, "gameplay ImGui frame");
     const auto finalizeOperand = playUi + profile.finalizeCall;
@@ -487,7 +511,7 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
 }
 } // namespace
 
-GameBuild resolveGame(std::string_view bytes, uintptr_t mappedBase) {
+GameBuild resolveGame(std::string_view bytes, uintptr_t mappedBase, std::string_view modLoaderFile) {
     const GameImage image(bytes, mappedBase);
     const GameProfile* selected = nullptr;
     uint32_t renderer = 0;
@@ -502,6 +526,6 @@ GameBuild resolveGame(std::string_view bytes, uintptr_t mappedBase) {
     }
     if (!selected)
         throw std::runtime_error("VR signatures did not match. Missing world renderer.");
-    return resolveHooks(image, *selected, renderer);
+    return resolveHooks(image, *selected, renderer, mappedBase ? modLoaderFile : std::string_view{});
 }
 } // namespace dtvr

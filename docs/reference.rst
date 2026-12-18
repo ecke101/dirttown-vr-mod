@@ -196,6 +196,23 @@ starts. See ``inject.log`` for the detected hook offsets and installer results.
 New installations prefer the full game if Steam has both editions. The
 launcher uses the Steam app ID and Proton prefix for the edition it detects.
 
+Dirt Town Mod Loader
+--------------------
+
+The VR mod recognizes the gameplay UI changes made by
+`Dirt Town Mod Loader <https://github.com/veilednet/DirtTownModLoader>`_
+when its spawner or another tool needs mouse input. Leave the game's
+executable unchanged. The VR mod checks the original UI code on disk and
+verifies the loader's changes in memory without undoing them.
+
+With the game closed, run ``hook-test`` with the loader and mods you normally
+use. When the VR mod recognizes the loader's UI changes, ``inject.log`` shows
+``Dirt Town Mod Loader gameplay UI verified``. A successful test checks hook
+installation only. Try the spawner and your usual controls in a site too.
+If startup fails, save ``inject.log`` and ``mods/modloader.log`` from the same
+attempt before launching again. Include both logs and the game and loader
+versions in your report.
+
 Settings and logs
 -----------------
 

@@ -1376,6 +1376,29 @@ float readPanelSetting(const wchar_t* key, float fallback, float low, float high
     }
     return value;
 }
+
+std::string modLoaderReference() {
+    // Windows also ships version.dll. Identify the loader by its own exports
+    // without loading another DLL or calling into third-party code.
+    const auto loader = GetModuleHandleW(L"version.dll");
+    if (!loader || !GetProcAddress(loader, "ModLoaderApi") ||
+        !GetProcAddress(loader, "ModLoaderVersion"))
+        return {};
+    wchar_t path[32768];
+    const auto length = GetModuleFileNameW(nullptr, path, std::size(path));
+    if (!length || length >= std::size(path))
+        return {};
+    std::unique_ptr<FILE, decltype(&std::fclose)> file(_wfopen(path, L"rb"), std::fclose);
+    if (!file || std::fseek(file.get(), 0, SEEK_END))
+        return {};
+    const long size = std::ftell(file.get());
+    if (size <= 0 || size > 128 * 1024 * 1024 || std::fseek(file.get(), 0, SEEK_SET))
+        return {};
+    std::string bytes(size, '\0');
+    if (std::fread(bytes.data(), 1, bytes.size(), file.get()) != bytes.size())
+        return {};
+    return bytes;
+}
 }
 extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
     auto module = static_cast<HMODULE>(modulePointer);
@@ -1424,8 +1447,10 @@ extern "C" __declspec(dllexport) DWORD WINAPI Initialize(LPVOID modulePointer) {
         return 1;
     }
     try {
-        gameBuild =
-            dtvr::resolveGame({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage}, base);
+        gameBuild = dtvr::resolveGame({static_cast<const char*>(game.lpBaseOfDll), game.SizeOfImage},
+                                      base, modLoaderReference());
+        if (gameBuild.modLoaderUi)
+            log("Dirt Town Mod Loader gameplay UI verified");
     } catch (const std::exception& e) {
         log("Unsupported executable: %s. Hooks not installed.", e.what());
         return 1;

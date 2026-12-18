@@ -61,9 +61,12 @@ struct GameBuild {
     TaskCardLayout taskCard;
     GameLayout layout;
     bool analogHasBindingGroup, directDozerSticks;
+    bool modLoaderUi = false;
 };
 
 // A file image uses section file offsets. Pass the actual module address for
 // a loaded image, where section data and relocated pointers already use RVAs.
-GameBuild resolveGame(std::string_view image, uintptr_t mappedBase = 0);
+// Only supply the on-disk executable when Dirt Town Mod Loader is present.
+GameBuild resolveGame(std::string_view image, uintptr_t mappedBase = 0,
+                      std::string_view modLoaderFile = {});
 } // namespace dtvr
