@@ -8,7 +8,7 @@ struct VrKeyEvents {
 };
 
 class VrHotkeys {
-    bool f9Down = false, f10Down = false, f11Down = false;
+    bool f9Down = false, f5Down = false, f11Down = false;
     int eyeDistanceTenths = 10;
 
   public:
@@ -16,20 +16,20 @@ class VrHotkeys {
         return eyeDistanceTenths / 10.f;
     }
 
-    VrKeyEvents update(bool shift, bool f9, bool f10, bool f11) {
-        const bool press9 = f9 && !f9Down, press10 = f10 && !f10Down;
+    VrKeyEvents update(bool shift, bool f9, bool f5, bool f11) {
+        const bool press9 = f9 && !f9Down, press5 = f5 && !f5Down;
         VrKeyEvents events;
         events.recenter = press9 && !shift;
-        events.toggleVr = press10 && !shift;
+        events.toggleVr = press5 && !shift;
         events.toggleAA = f11 && !f11Down;
-        events.showEyeDistance = shift && (press9 || press10);
+        events.showEyeDistance = shift && (press9 || press5);
         if (events.showEyeDistance) {
             const int previous = eyeDistanceTenths;
-            eyeDistanceTenths = std::clamp(previous + int(press10) - int(press9), 5, 20);
+            eyeDistanceTenths = std::clamp(previous + int(press5) - int(press9), 5, 20);
             events.eyeDistanceChanged = previous != eyeDistanceTenths;
         }
         f9Down = f9;
-        f10Down = f10;
+        f5Down = f5;
         f11Down = f11;
         return events;
     }

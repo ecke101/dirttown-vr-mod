@@ -171,10 +171,10 @@ void verifyGameplayHudControl() {
     ControllerSettings settings;
     require(!hud.visible(), "Gameplay HUD should start hidden");
     require(hud.update(true, true, input, settings) && hud.visible(),
-            "F6 did not show the HUD without controllers");
-    require(!hud.update(true, true, input, settings) && hud.visible(), "Held F6 repeated");
+            "F4 did not show the HUD without controllers");
+    require(!hud.update(true, true, input, settings) && hud.visible(), "Held F4 repeated");
     hud.update(true, false, input, settings);
-    require(hud.update(true, true, input, settings) && !hud.visible(), "F6 did not hide the HUD");
+    require(hud.update(true, true, input, settings) && !hud.visible(), "F4 did not hide the HUD");
 
     input.focused = input.hands[0].active = input.hands[1].active = true;
     input.hands[0].grip = 1;
@@ -854,13 +854,13 @@ void verifyEyeDistance() {
     auto event = keys.update(true, false, true, false);
     require(event.eyeDistanceChanged && event.showEyeDistance && !event.toggleVr &&
                 !event.recenter && std::abs(keys.eyeDistance() - 1.1f) < 1e-6f,
-            "Shift+F10 changed VR state instead of eye distance");
+            "Shift+F5 changed VR state instead of eye distance");
     event = keys.update(false, false, true, false);
     require(!event.toggleVr && !event.eyeDistanceChanged,
-            "Releasing Shift while holding F10 toggled VR");
+            "Releasing Shift while holding F5 toggled VR");
     keys.update(false, false, false, false);
     event = keys.update(false, false, true, false);
-    require(event.toggleVr && !event.showEyeDistance, "Unmodified F10 stopped toggling VR");
+    require(event.toggleVr && !event.showEyeDistance, "Unmodified F5 stopped toggling VR");
     for (int i = 0; i < 30; ++i) {
         keys.update(false, false, false, false);
         event = keys.update(true, true, false, false);

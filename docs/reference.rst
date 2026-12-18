@@ -73,14 +73,14 @@ horizon lock, is off by default and takes effect on launch. Use
 Controls
 --------
 
-* F8: toggle horizon lock for this session; a label in the headset shows On
-  or Off. F9: recenter. F10: toggle VR. F11: toggle temporal antialiasing.
+* Press F5 to toggle VR and F8 to toggle horizon lock for this session.
+  Press F9 to recenter and F11 to toggle temporal antialiasing.
   Antialiasing is off by default; enable it in the launcher or with F11.
   The headset also recenters after tracking recovery, runtime origin changes,
   loading a scene, entering/exiting a vehicle, and re-enabling VR.
   If the runtime temporarily loses the head pose but still supplies both eye
   poses, the mod uses their midpoint and preserves continuous head movement.
-* Shift+F9 / Shift+F10: decrease / increase eye distance in 0.1x steps, from
+* Shift+F9 / Shift+F5: decrease / increase eye distance in 0.1x steps, from
   0.5x to 2x. A label in the headset shows the value for four seconds.
   1x uses the eye spacing reported by OpenXR. Only eye separation changes;
   leaning and camera orbit keep their normal movement. Resets to 1x on restart.
@@ -93,7 +93,7 @@ Controls
 * **Right grip** on foot: hold to show the tool belt. Flick the right stick left
   for the previous tool or right for the next one. Return the stick to center
   between selections. Release the grip to hide the belt and keep the selected tool.
-* Press **F6** or hold **left grip** and tap **B / right secondary** to toggle
+* Press **F4** or hold **left grip** and tap **B / right secondary** to toggle
   the gameplay HUD in the headset. It starts hidden each time you launch the game.
 * **F7** or **left grip + right primary** toggles the centered task card.
 * Wheel loaders: right stick lifts/curls the bucket with analog control,
@@ -204,6 +204,10 @@ The VR mod recognizes the gameplay UI changes made by
 when its spawner or another tool needs mouse input. Leave the game's
 executable unchanged. The VR mod checks the original UI code on disk and
 verifies the loader's changes in memory without undoing them.
+
+The VR shortcuts are the same with or without the loader. F4 toggles the HUD,
+F5 toggles VR and Shift+F5 increases eye distance. This leaves F10 and F6
+available for the loader's spawner and inspector.
 
 With the game closed, run ``hook-test`` with the loader and mods you normally
 use. When the VR mod recognizes the loader's UI changes, ``inject.log`` shows

@@ -453,7 +453,7 @@ bool beginGameFrame(void* cmd) {
     const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     const bool f11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
     const auto keys = hotkeys.update(shift, (GetAsyncKeyState(VK_F9) & 0x8000) != 0,
-                                     (GetAsyncKeyState(VK_F10) & 0x8000) != 0, f11);
+                                     (GetAsyncKeyState(VK_F5) & 0x8000) != 0, f11);
     if (keys.recenter) {
         xr->trackingOrigin.reset();
         mainMenuPose.reset();
@@ -526,8 +526,8 @@ bool beginGameFrame(void* cmd) {
         }
     }
     const bool gameplay = frameDraw && xr->focused && !uiInputActive && !gameUiFocused();
-    const bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
-    if (gameplayHud.update(gameplay, f6, frameInput,
+    const bool f4 = (GetAsyncKeyState(VK_F4) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);
+    if (gameplayHud.update(gameplay, f4, frameInput,
                            controllers ? controllers->settings : ControllerSettings{}))
         log("VR gameplay HUD: %s", gameplayHud.visible() ? "on" : "off");
     const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;

@@ -496,7 +496,7 @@ class WindowsApp {
         add(L"STATIC",
             L"In the headset, point at the menu and press the trigger to select a site.\nUse the right stick to look around or control a dozer or loader implement.",
             0, 0, 28, 630, 684, 48, false, Diagnostics, true);
-        add(L"STATIC", L"F6  HUD    F7  Tasks    F8  Horizon lock    F9  Recenter    F10  VR    F11  AA", 0, 0, 28, 588, 530,
+        add(L"STATIC", L"F4  HUD    F5  VR    F7  Tasks    F8  Horizon lock    F9  Recenter    F11  AA", 0, 0, 28, 588, 530,
             24, false, Footer, true);
         add(L"BUTTON", L"Licences", WS_TABSTOP, 207, 614, 578, 98, 34, false, Footer, false, true);
         layout();

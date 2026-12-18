@@ -84,7 +84,7 @@ inline std::vector<uint32_t> headsetNoticeImage(std::optional<float> distance,
         std::swprintf(value, 32, L"%d.%02d\u00d7", hundredths / 100, hundredths % 100);
         text(L"Eye distance", 21, FW_NORMAL, 12, 28);
         text(value, 46, FW_BOLD, 37, 58);
-        text(L"Shift+F9  decrease   /   Shift+F10  increase", 17, FW_NORMAL, 105, 24);
+        text(L"Shift+F9  decrease   /   Shift+F5  increase", 17, FW_NORMAL, 105, 24);
     } else {
         text(L"Tasks", 22, FW_NORMAL, 24, 28);
         text(L"No tasks on this site", 35, FW_BOLD, 58, 46);

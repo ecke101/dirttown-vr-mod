@@ -34,9 +34,9 @@ Tick **Disable seat travel** to stop the sprung driver seat bouncing the view.
 Key controls
 ------------
 
-* Press **F6** or hold **left grip** and tap **B / right secondary** to
+* Press **F4** or hold **left grip** and tap **B / right secondary** to
   show or hide the gameplay HUD in the headset.
-* **F8**: toggle horizon lock. **F9**: recenter. **F10**: toggle VR.
+* **F5**: toggle VR. **F8**: toggle horizon lock. **F9**: recenter.
   **F11**: toggle antialiasing (off by default).
 * **Left stick**: move, drive and steer. **Right stick**: look while walking;
   control the blade or bucket in a dozer or loader.

@@ -57,14 +57,14 @@ inline bool taskShortcut(const ControllerInput& input, const ControllerSettings&
 
 class GameplayHudControl {
     bool shown = false;
-    bool f6Down = false, secondaryDown = false, consumed = false;
+    bool f4Down = false, secondaryDown = false, consumed = false;
 
   public:
     bool visible() const {
         return shown;
     }
 
-    bool update(bool gameplay, bool f6, ControllerInput& input, const ControllerSettings& settings) {
+    bool update(bool gameplay, bool f4, ControllerInput& input, const ControllerSettings& settings) {
         const auto& left = input.hands[settings.swapHands ? 1 : 0];
         auto& right = input.hands[settings.swapHands ? 0 : 1];
         const bool secondary = input.focused && right.active && right.secondary;
@@ -72,8 +72,8 @@ class GameplayHudControl {
         const bool shortcut = gameplay && secondary && !secondaryDown && left.active &&
                               cleanAxis(left.grip) > settings.gripThreshold &&
                               cleanAxis(right.grip) <= settings.gripThreshold;
-        const bool toggle = shortcut || (gameplay && f6 && !f6Down);
-        f6Down = f6;
+        const bool toggle = shortcut || (gameplay && f4 && !f4Down);
+        f4Down = f4;
         secondaryDown = secondary;
         // Releasing the grip before B must not trigger grade hold.
         consumed = shortcut || (consumed && secondary);
