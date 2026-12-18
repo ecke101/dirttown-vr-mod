@@ -213,6 +213,39 @@ void verifyHudReplay() {
             "HUD replay changed the original viewport or cropped the arranged overlay");
 }
 
+void verifyMenuButton() {
+    using namespace dtvr;
+    std::array<void*, size_t(SdlSlot::PushEvent) + 1> table{};
+    table[size_t(SdlSlot::GetWindowID)] = reinterpret_cast<void*>(+[](void*) { return 1u; });
+    table[size_t(SdlSlot::GetWindowSize)] = reinterpret_cast<void*>(+[](void*, int* w, int* h) {
+        *w = 1280;
+        *h = 720;
+        return true;
+    });
+    table[size_t(SdlSlot::PushEvent)] = reinterpret_cast<void*>(+[](SdlEvent*) { return true; });
+    for (bool swap : {false, true}) {
+        GameUi ui;
+        ui.setup(reinterpret_cast<uintptr_t>(table.data()));
+        ControllerSettings settings;
+        settings.swapHands = swap;
+        ControllerInput input{};
+        input.focused = input.hands[0].active = input.hands[1].active = true;
+        const auto sample = [&](bool pressed) {
+            input.hands[0].menu = pressed;
+            require(mapControllers(input, settings).buttons[6] == pressed,
+                    "Physical Menu did not control pause");
+            const unsigned pointer = swap ? 0 : 1;
+            ui.updatePointer(nullptr, {}, input.hands[pointer], input.hands[pointer ^ 1], 0);
+            require(ui.keys() == (pressed ? uint64_t{1} << 41 : 0),
+                    "Physical Menu did not control Back");
+        };
+        sample(false);
+        sample(true);
+        sample(true);
+        sample(false);
+    }
+}
+
 void verifyUiFocus() {
     using namespace dtvr;
     std::array<uint8_t, 0x30 + 0xcb> context{};
@@ -946,6 +979,7 @@ int main() {
         verifyHorizonLock();
         verifyHorizonOffset();
         verifyGameTuning();
+        verifyMenuButton();
         verifyUiFocus();
         verifyHeadsetUi();
         verifyGameplayHudControl();

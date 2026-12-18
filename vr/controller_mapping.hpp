@@ -153,7 +153,8 @@ inline PadState mapControllers(const ControllerInput& input,
     out.buttons[0] = right.primary;
     out.buttons[1] = right.secondary;
     out.buttons[2] = left.primary;
-    out.buttons[6] = left.menu;
+    // Touch and Pico expose Menu only on the physical left controller.
+    out.buttons[6] = left.menu || right.menu;
     out.buttons[8] = right.click;
     out.buttons[9] = lb;
     out.buttons[10] = rb;

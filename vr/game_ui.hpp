@@ -300,8 +300,8 @@ class GameUi {
         } else if (!select && down) {
             down = !button(false);
         }
-        const bool back =
-            pointing.secondary || scrolling.menu || (pointing.click && scrolling.click);
+        const bool back = pointing.secondary || pointing.menu || scrolling.menu ||
+                          (pointing.click && scrolling.click);
         if (back && !previousBack && !backDown)
             backDown = escape(true);
         else if (!back && backDown)
