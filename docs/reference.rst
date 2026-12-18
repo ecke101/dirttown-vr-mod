@@ -232,3 +232,55 @@ and pefile 2024.8.26. Building or running the launcher uses the checked-in data.
 Set ``DTVR_TEST_FULL_EXE`` to a full-game executable from build 27140130,
 27184849, 27290801, 27366926 or 27489676 (``staging3``) and install pefile to
 include the game hook regression cases in the Python test suite.
+
+Checking a Steam update
+-----------------------
+
+After building the launcher, run the following from the repository root with
+the game closed. Use a Python environment with the comparison dependencies
+installed. On Linux, use ``python3`` if needed.
+
+.. code-block:: console
+
+    python -m pip install capstone==5.0.7 pefile==2024.8.26
+    python tools/update_game.py
+
+The script reads the installed build ID from Steam's full-game manifest and
+runs the local launcher's ``hook-test``. It works on both public and beta
+builds. For another Steam library, pass ``--game "/path/to/Dirt Town"``.
+
+* **Exit 0** means hook installation passed. The script saves a local copy
+  of the executable in ``.local/game-builds/<build>.exe`` for future comparisons.
+  Test gameplay separately with a headset.
+* **Exit 2** means comparison finished and needs review. The script writes
+  ``report.json``, ``changes.diff`` and ``candidates.inc`` under
+  ``.local/game-updates/``. It leaves the game and runtime profiles untouched.
+* **Exit 1** indicates an error, such as a missing reference or a Proton
+  startup failure. Check the message before changing any signatures.
+
+On signature rejection the script compares against the newest cached build
+registered in ``FULL_BUILDS``. Use ``--reference PATH`` to select a different
+verified executable. To compare two saved files without launching Proton,
+supply the target build ID explicitly.
+
+.. code-block:: console
+
+    python tools/update_game.py --compare-only --reference old.exe --game new.exe --build 27489676
+
+Inspect the proposed function addresses and call operands in ``report.json``.
+The diff highlights changes to instructions, stack offsets and object fields.
+Check game layouts, input bindings and SDL wiring manually, even if a function
+fingerprint matches. Resolve missing or ambiguous routines with
+``--overrides FILE`` and rerun the comparison. The file is a JSON object mapping
+routine names to relative virtual addresses, e.g. ``{"findDozer": "0xD3E5D0"}``
+for build 27489676.
+
+After review, add the verified routines and hash to
+``tools/generate_game_signatures.py``, update the checked-in fingerprints and
+game profile, rebuild, and rerun the updater and regression tests. Keep local
+executables and disassembly out of commits and release packages.
+
+To replay the update to ``staging3`` in the Python tests, set
+``DTVR_TEST_UPDATE_FROM`` to the build 27290801 executable and
+``DTVR_TEST_FULL_EXE`` to the build 27489676 executable. This optional test
+checks all proposed addresses and fingerprints against the verified profile.
