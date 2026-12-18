@@ -311,7 +311,7 @@ constexpr GameProfile profiles[]{
      0x8b80, 0xd727, 0x11652, 0xa6b, 0xa65,
      0xc1, 0xf9,
      {0x680, 0x6e8, 0x1450, 0x14b8},
-     {fullViewSize, 0x138, 0xb88, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e48, 0xa58,
+     {fullViewSize, 0x138, 0xba0, 0x140, 0x15b5c, 0x15770, 0x11c98, 0x11ca0, 0x11e48, 0xa58,
       0x5bc, 0x5cc},
      {0x1b23f, 0xd00, 0x5f28, 0x5e58, 0x16788, 0x16768, 0x24c0, 0x16be0, 0x119e0, 0x23c8},
      true, 0x66f7, {0x12b0, 0x1318, 0x1380, 0x13e8}},
@@ -327,7 +327,7 @@ constexpr GameProfile profiles[]{
      0x8f67, 0x9c87, 0x12631, 0xa5b, 0xa55,
      0xc1, 0xf9,
      {0x680, 0x6e8, 0x1450, 0x14b8},
-     {fullViewSize, 0x138, 0xb88, 0x140, 0x154ec, 0x15110, 0x11800, 0x11808, 0x117e0, 0xa58,
+     {fullViewSize, 0x138, 0xba0, 0x140, 0x154ec, 0x15110, 0x11800, 0x11808, 0x117e0, 0xa58,
       0x5bc, 0x5cc},
      {0x1b22f, 0xcf0, 0x5f48, 0x5e78, 0x16128, 0x16108, 0x24c0, 0x16580, 0x11380, 0x23c8},
      true, 0x6917, {0x12b0, 0x1318, 0x1380, 0x13e8}, -0x440},
@@ -343,7 +343,7 @@ constexpr GameProfile profiles[]{
      0x9283, 0x9ff7, 0x13f45, 0xacb, 0xac5,
      0xe1, 0xf9,
      {0x700, 0x770, 0x1570, 0x15e0},
-     {fullViewSize, 0x138, 0xb90, 0x140, 0x1589c, 0x154a0, 0x11ae0, 0x11ae8, 0x11ac0, 0xa88,
+     {fullViewSize, 0x138, 0xba8, 0x140, 0x1589c, 0x154a0, 0x11ae0, 0x11ae8, 0x11ac0, 0xa88,
       0x5ec, 0x5fc},
      {0x1b0cf, 0xd60, 0x5fe8, 0x5f18, 0x16578, 0x16558, 0x2500, 0x169d0, 0x11660, 0x2408},
      true, 0x6bc0, {0x13b0, 0x1420, 0x1490, 0x1500}, -0x440},
@@ -449,8 +449,19 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     build.playCallers = {firstOperand + 4, secondOperand + 4};
 
     checkTarget(image, hooks.render + profile.projectionCall, hooks.projection, "projection");
-    checkFunction(image, image.relative(hooks.resize + 0x80), profile.targets,
-                  "render target setup");
+    const auto targets = image.relative(hooks.resize + 0x80);
+    checkFunction(image, targets, profile.targets, "render target setup");
+    // Verify the stores of the two full-resolution texture handles. The nearby
+    // device pointer is also used during texture creation but is not a texture.
+    const auto targetStore = [&](uint32_t offset) {
+        const auto store = image.region(targets + offset, 7, executable);
+        if (store.substr(0, 3) != "\x48\x89\x83")
+            throw std::runtime_error("Unexpected render target store");
+        return read<uint32_t>(store, 3);
+    };
+    if (targetStore(0x11b) != build.layout.colorTarget ||
+        targetStore(0x225) != build.layout.normalTarget)
+        throw std::runtime_error("Render target layout differs from texture stores");
     if (full) {
         checkFunction(image, image.relative(hooks.render + profile.viewCall), profile.view,
                       "view uniforms");
