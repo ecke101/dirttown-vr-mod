@@ -212,6 +212,10 @@ void* playerMachine(void* world) {
     const auto index = at<int32_t>(world, layout.playerEntity);
     if (index < 0 || at<uint32_t>(world, layout.playerEntity + 4) != 2)
         return nullptr;
+    if (layout.countedVectors) {
+        const auto& machines = at<dtvr::CountedVector<void*>>(world, layout.machines);
+        return static_cast<size_t>(index) < machines.count() ? machines.first[index] : nullptr;
+    }
     auto* begin = at<void**>(world, layout.machines);
     auto* end = at<void**>(world, layout.machines + 8);
     const uintptr_t first = (uintptr_t)begin, last = (uintptr_t)end;
@@ -775,20 +779,20 @@ void uiNewFrameHook() {
     uiNewFrameOriginal();
 }
 
-SiteJobs drawFullGameTasks(char* stack) {
+template <class Vector> SiteJobs drawFullGameTasks(char* stack) {
     // The verified gameplay function builds its world and the job selection in this frame.
     const auto& layout = gameBuild.taskCard;
     auto* world = reinterpret_cast<char*>(
         (reinterpret_cast<uintptr_t>(stack) + layout.worldFromStack) & ~uintptr_t{31});
-    const auto& jobs = at<dtvr::JobSelection>(world, layout.jobs);
+    const auto& jobs = at<Vector>(world, layout.jobs);
     std::array<uint8_t, 1024> fallback{};
     const auto count = dtvr::jobVectorSize(jobs, 0xd0, fallback.size());
     if (!count)
         return SiteJobs::empty;
     const auto selection = dtvr::taskCardSelection(
-        at<dtvr::JobSelection>(stack, layout.selectionFromStack), fallback.data(), count);
-    using DrawTasks = float (*)(void*, bool, void*, void*, void*, float, const dtvr::JobSelection*,
-                                void*, const dtvr::JobSelection*);
+        at<Vector>(stack, layout.selectionFromStack), fallback.data(), count);
+    using DrawTasks = float (*)(void*, bool, void*, void*, void*, float, const Vector*,
+                                void*, const Vector*);
     const auto draw = reinterpret_cast<DrawTasks>(base + gameBuild.taskWidget);
     draw(world + layout.widgetState, at<uint8_t>(world, layout.active) != 0, world + layout.arg3,
          world + layout.arg4, world + layout.arg5, at<float>(world, layout.arg6), &jobs,
@@ -806,7 +810,9 @@ void finalizeUiHook() {
         pauseUiBuilt = at<uint8_t>(stack, gameBuild.pauseVisibilityOffset) != 0;
         if (taskUiRequested && !pauseUiBuilt) {
             if (gameBuild.taskWidget) {
-                siteJobs = drawFullGameTasks(stack);
+                siteJobs = gameBuild.layout.countedVectors
+                               ? drawFullGameTasks<dtvr::CountedJobSelection>(stack)
+                               : drawFullGameTasks<dtvr::JobSelection>(stack);
             } else {
                 const auto* world = reinterpret_cast<const uint8_t*>(
                     (reinterpret_cast<uintptr_t>(stack) + 0x1f8ef) & ~uintptr_t{31});

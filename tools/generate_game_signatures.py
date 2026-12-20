@@ -88,6 +88,20 @@ FULL_27489676 = {
     "taskWidget": 0x136E160, "selectTool": 0xDA5E80, "bindingDefaults": 0xA090,
 }
 
+# The loader and dozer collection searches are inlined in this build.
+FULL_27535554 = {
+    "render": 0xCB3B30, "vertex": 0x1450420, "fragment": 0x14504E0,
+    "projection": 0xEF5F0, "resize": 0xC7B910, "submit": 0x1588B00,
+    "analog": 0x106B0, "onFoot": 0xD145F0, "findLoader": 0xD147A0,
+    "findDozer": 0xD11920, "play1": 0x939E30, "play2": 0x9E6D90,
+    "targets": 0xC7B680, "view": 0xC9B650, "walkerLookup": 0xCFD270,
+    "sdlInit": 0x141A0D0, "sdlPopulate": 0x14153A0,
+    "drawUi": 0x1904F50, "uiNewFrame": 0x1903A40,
+    "syncUiScale": 0x9A3D10, "setUiScale": 0x1376B30,
+    "playUi": 0x969D30, "finalizeUi": 0x187C9B0,
+    "taskWidget": 0x130E040, "selectTool": 0xD345C0, "bindingDefaults": 0x9AD0,
+}
+
 # In generation order: SHA-256, routine RVAs and SDL API table RVA.
 FULL_BUILDS = {
     27140130: ("2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee",
@@ -100,6 +114,8 @@ FULL_BUILDS = {
                FULL_27366926, 0x1C29DE0),
     27489676: ("90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970",
                FULL_27489676, 0x1D18EE0),
+    27535554: ("9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c",
+               FULL_27535554, 0x1D19F00),
 }
 
 # Each row describes a verified SDL API slot. The first two operands belong

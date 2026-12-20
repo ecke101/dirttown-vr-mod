@@ -96,22 +96,31 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(update.ranked_matches(Counter({1: 6, 2: 3})), [1])
 
     @unittest.skipUnless(os.environ.get("DTVR_TEST_UPDATE_FROM") and os.environ.get("DTVR_TEST_FULL_EXE"),
-                         "requires the 27290801 and 27489676 executables")
+                         "requires a pair of staging3 update reference executables")
     def test_replay_staging3_update(self):
-        from tools.generate_game_signatures import FULL_27489676, FULL_BUILDS
+        from tools.generate_game_signatures import FULL_BUILDS
 
         before = Path(os.environ["DTVR_TEST_UPDATE_FROM"])
         after = Path(os.environ["DTVR_TEST_FULL_EXE"])
         digest = sha256(after.read_bytes()).hexdigest()
-        self.assertEqual(digest, FULL_BUILDS[27489676][0])
-        self.assertEqual(sha256(before.read_bytes()).hexdigest(), FULL_BUILDS[27290801][0])
+        overrides = {}
+        if digest == FULL_BUILDS[27535554][0]:
+            prior, build, task_call, changes = 27489676, 27535554, "0x155ed", 12
+            # These routines needed manual identification after the vector layout change.
+            overrides = {name: FULL_BUILDS[build][1][name] for name in
+                         ("render", "onFoot", "findLoader", "findDozer", "taskWidget", "bindingDefaults")}
+        else:
+            prior, build, task_call, changes = 27290801, 27489676, "0x13f45", 13
+        expected, routines, table = FULL_BUILDS[build]
+        self.assertEqual(digest, expected)
+        self.assertEqual(sha256(before.read_bytes()).hexdigest(), FULL_BUILDS[prior][0])
         with redirect_stdout(io.StringIO()):
-            update.compare(after, 27489676, digest, before, {}, self.root)
+            update.compare(after, build, digest, before, overrides, self.root)
         report = json.loads((self.root / "report.json").read_text())
-        resolved = {name: int(info["rva"], 16) for name, info in report["routines"].items()}
-        self.assertEqual(resolved, FULL_27489676)
-        self.assertEqual(int(report["sdl_table"], 16), FULL_BUILDS[27489676][2])
-        self.assertEqual(report["routines"]["playUi"]["calls"]["taskWidget"], ["0x13f45"])
+        resolved = {name: int(info["rva"], 16) for name, info in report["routines"].items() if "rva" in info}
+        self.assertEqual(resolved, routines)
+        self.assertEqual(int(report["sdl_table"], 16), table)
+        self.assertEqual(report["routines"]["playUi"]["calls"]["taskWidget"], [task_call])
         generated = (self.root / "candidates.inc").read_text().split("\n", 1)[1]
-        self.assertEqual(generated.count("inline constexpr CodeSignature"), 13)
+        self.assertEqual(generated.count("inline constexpr CodeSignature"), changes)
         self.assertIn(generated, (update.ROOT / "vr/game_signatures.inc").read_text())

@@ -18,6 +18,7 @@ BINARY=ROOT/'.local/vr/bin'/('dirttown-vr.exe' if sys.platform=='win32' else 'di
 FULL_27290801 = '669f09a3627b38e7ca06119b6f39a6220142ea0dd7d417cf2765d531291c73e1'
 FULL_27366926 = 'c8569b9d05f75550d7adc4ef868e2826fe792bcf194290c20979ca76e01acf35'
 FULL_27489676 = '90797f31c8da8544c7fc6d7211c56e4046955430145b9b534544ecbd04bb6970'
+FULL_27535554 = '9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c'
 
 
 @unittest.skipUnless(BINARY.is_file(),'Build the native launcher first')
@@ -146,6 +147,7 @@ class NativeLauncherTests(unittest.TestCase):
             FULL_27290801: (0x1bafd80, 0x1ce09f8, 0x1ce1308),
             FULL_27366926: (0x1c29de0, 0x1d624f8, 0x1d62e08),
             FULL_27489676: (0x1d18ee0, 0x1e5e3d8, 0x1e5ece8),
+            FULL_27535554: (0x1d19f00, 0x1e5e5f8, 0x1e5ef08),
         }
         digest = hashlib.sha256(reference).hexdigest()
         self.assertIn(digest, builds, 'Expected a supported reference full game')
@@ -181,6 +183,7 @@ class NativeLauncherTests(unittest.TestCase):
             FULL_27290801: (0x1BC4AC0, 0x680, 0x1318),
             FULL_27366926: (0x1C3EA80, 0x680, 0x1318),
             FULL_27489676: (0x1D2DCC0, 0x700, 0x1420),
+            FULL_27535554: (0x1D2EC00, 0x700, 0x1420),
         }
         digest = hashlib.sha256(reference).hexdigest()
         if digest not in builds:
@@ -209,18 +212,21 @@ class NativeLauncherTests(unittest.TestCase):
             FULL_27290801: (0x899EF0 + 0x66F7, 0xC51BE0, 0xC50CC0 + 0x39, 0xC3B2F0, None),
             FULL_27366926: (0x909040 + 0x6917, 0xCB96A0, 0xCBA200 + 0x39, 0xCA52F0, 0xCA4EB0),
             FULL_27489676: (0x985230 + 0x6BC0, 0xD3E5B0, 0xD3F160 + 0x39, 0xD28670, 0xD28230),
+            # Vehicle searches are inline. The walker still calls a separate lookup.
+            FULL_27535554: (0x969D30 + 0x8490, 0xD110B0, 0xD145F0 + 0x43, 0xD11920, None),
         }
         digest = hashlib.sha256(reference).hexdigest()
         if digest not in builds:
-            self.skipTest('requires build 27290801, 27366926 or 27489676')
-        dozer, wrong_dozer, loader, wrong_loader, second_lookup = builds[digest]
+            self.skipTest('requires a build with a seated dozer check')
+        dozer, wrong_dozer, lookup, wrong_lookup, second_lookup = builds[digest]
         pe = PE(data=reference, fast_load=True)
         self.addCleanup(pe.close)
         game = self.root / 'Game'
         game.mkdir()
         for operand, target, error in (
                 (dozer, wrong_dozer, 'Unexpected seated dozer lookup target'),
-                (loader, wrong_loader, 'Unexpected second loader collection target')):
+                (lookup, wrong_lookup, 'Changed walker collection lookup' if digest == FULL_27535554
+                 else 'Unexpected second loader collection target')):
             with self.subTest(error=error):
                 image = bytearray(reference)
                 struct.pack_into('<i', image, pe.get_offset_from_rva(operand), target - operand - 4)
@@ -228,7 +234,16 @@ class NativeLauncherTests(unittest.TestCase):
                 result = self.call('hook-test', '--game', str(game), success=False)
                 self.assertIn(error, result['error'])
 
-        if second_lookup is not None:
+        if digest == FULL_27535554:
+            for operand, name in ((0xD147A0 + 0x26, 'loader'), (0xD147A0 + 0x1DD, 'loader'),
+                                  (0xD11920 + 6, 'dozer')):
+                with self.subTest(field=hex(operand)):
+                    image = bytearray(reference)
+                    image[pe.get_offset_from_rva(operand)] ^= 8
+                    (game / 'dirttown.exe').write_bytes(image)
+                    result = self.call('hook-test', '--game', str(game), success=False)
+                    self.assertIn(f'Missing {name} lookup', result['error'])
+        elif second_lookup is not None:
             # The second collection now has its own copy of the lookup code.
             image = bytearray(reference)
             image[pe.get_offset_from_rva(second_lookup)] ^= 1

@@ -42,10 +42,11 @@ void verifyModLoaderUi() {
         {0x899ef0, 0x5910, 0x8e21, 0x8e66, 0x4000000, false},
         {0x909040, 0x5aa0, 0xf357, 0x91b6, 0x4500000, false},
         {0x985230, 0x5d60, 0xf61a, 0x94c6, 0x4800000, false},
+        {0x969d30, 0x7600, 0x10d74, 0xa916, 0x4900000, false},
     };
     for (const auto& f : fixtures) {
         const unsigned length = f.classic ? 8 : 7;
-        std::string original(0x10000, '\0');
+        std::string original(0x11000, '\0');
         original[f.hud] = original[f.late] = '\xe8';
         original.replace(f.mouse, length, f.classic ? "\x40\x3a\xb4\x24\x90\x02\0\0"
                                                      : "\x3a\x9c\x24\xf0\x02\0\0",
@@ -419,15 +420,26 @@ void verifyHeadsetUi() {
     require(!taskShortcut(input, settings), "Task gesture stayed active after focus loss");
     const uint8_t pinned[] = {0, 1, 0}, unpinned[] = {0, 0, 0};
     uint8_t fallback[3]{};
-    const auto selected = taskCardSelection({pinned, pinned + 3, pinned + 3}, fallback, 3);
+    const auto selected = taskCardSelection(JobSelection{pinned, pinned + 3, pinned + 3}, fallback, 3);
     require(selected.first == pinned, "The task card ignored the native pinned jobs");
-    const auto all = taskCardSelection({unpinned, unpinned + 3, unpinned + 3}, fallback, 3);
+    const auto all = taskCardSelection(JobSelection{unpinned, unpinned + 3, unpinned + 3}, fallback, 3);
     require(all.first == fallback && jobVectorSize(all, 1, 3) == 3 &&
                 std::all_of(all.first, all.last,
                             [](uint8_t v) {
                                 return v == 1;
                             }),
             "The task card treated an unpinned site as empty");
+    const CountedJobSelection counted{pinned, 3, 5};
+    require(jobVectorSize(counted, 0xd0, 1024) == 3 && jobVectorSize(counted, 1, 2) == 2 &&
+                taskCardSelection(counted, fallback, 3).first == pinned,
+            "The task card misread element counts or discarded pinned jobs");
+    std::fill_n(fallback, 3, 0);
+    const auto flags = taskCardSelection(CountedJobSelection{unpinned, 3, 3}, fallback, 3);
+    require(flags.first == fallback && flags.size == 3 && flags.capacity == 3 &&
+                fallback[0] && fallback[1] && fallback[2],
+            "The task card did not return a counted selection for an unpinned site");
+    require(!CountedJobSelection{nullptr, 3, 3}.count() && !CountedJobSelection{pinned, 4, 3}.count(),
+            "Invalid counted vectors must be treated as empty");
 }
 void verifyToolBelt() {
     using namespace dtvr;

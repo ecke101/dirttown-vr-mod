@@ -289,10 +289,16 @@ def match_routines(gen, old, new, routines, decoder, overrides):
 
     # Collection lookups often have identical code. Check the actual call target in
     # their parent, but only use it if the instruction and fingerprint still agree.
-    for child, parent, offset in (("walkerLookup", "onFoot", 0x4d),
-                                  ("loaderLookup", "findLoader", 0x14),
-                                  ("dozerLookup", "findDozer", 8)):
-        if child in overrides or parent not in found:
+    for child, parent in (("walkerLookup", "onFoot"), ("loaderLookup", "findLoader"),
+                          ("dozerLookup", "findDozer")):
+        if child not in routines or child in overrides or parent not in found:
+            continue
+        # The walker call moved in 27535554 and both vehicle searches were
+        # inlined. Use the first verified edge from the reference build.
+        offset = next((addr + 1 - routines[parent]
+                       for addr, size, op, args in instructions(old, routines[parent], decoder)
+                       if size == 5 and op in ("call", "jmp") and args == hex(routines[child])), None)
+        if offset is None:
             continue
         operand = found[parent] + offset
         if (operand + 4 <= new.functions[found[parent]]

@@ -260,6 +260,8 @@ struct GameProfile {
     uint32_t seatedDozerCall = 0;
     std::array<uint32_t, 4> dozerStickBindingRows{};
     int32_t secondLoaderLookupDelta = 0;
+    uint32_t walkerLookupCall = 0x4d;
+    bool inlineVehicleLookups = false;
 };
 
 constexpr GameProfile profiles[]{
@@ -351,6 +353,22 @@ constexpr GameProfile profiles[]{
       0x5ec, 0x5fc},
      {0x1b0cf, 0xd60, 0x5fe8, 0x5f18, 0x16578, 0x16558, 0x2500, 0x169d0, 0x11660, 0x2408},
      true, 0x6bc0, {0x13b0, 0x1420, 0x1490, 0x1500}, -0x440},
+    {GameEdition::full, // 27535554 (staging3)
+     build27535554RenderCode, fullResizeCode, build27489676TargetsCode, build27489676ViewCode,
+     build27290801SubmitCode,
+     build27535554AnalogCode, build27535554OnFootCode, build27535554WalkerLookupCode,
+     build27535554FindLoaderCode, build27535554FindDozerCode, build27535554SelectToolCode,
+     build27535554Play1Code, build27535554Play2Code, build27535554PlayUiCode,
+     build27290801SyncUiScaleCode, build27535554TaskWidgetCode,
+     build27535554BindingDefaultsCode,
+     0x299, 0x153, 0x7fb, 0x33d1,
+     0xa6d3, 0xb3a7, 0x155ed, 0xab3, 0xaad,
+     0xb1, 0x15c,
+     {0x700, 0x770, 0x1570, 0x15e0},
+     {fullViewSize, 0x138, 0xba8, 0x140, 0x15b5c, 0x15760, 0x11da0, 0x11da8, 0x11d80, 0xa88,
+      0x5ec, 0x5fc, true},
+     {0x1b0af, 0xd40, 0x5f78, 0x5ea8, 0x16838, 0x16818, 0x2500, 0x16c90, 0x11920, 0x2408},
+     true, 0x8490, {0x13b0, 0x1420, 0x1490, 0x1500}, 0, 0x43, true},
 };
 
 void checkBinding(const GameImage& image, uint32_t row, std::string_view name, uint8_t channel) {
@@ -489,8 +507,20 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     if (full) {
         checkFunction(image, image.relative(hooks.render + profile.viewCall), profile.view,
                       "view uniforms");
-        checkFunction(image, image.relative(build.onFoot + 0x4d), profile.walkerLookup,
+        checkFunction(image, image.relative(build.onFoot + profile.walkerLookupCall), profile.walkerLookup,
                       "walker collection lookup");
+    }
+    if (profile.inlineVehicleLookups) {
+        // Both searches are part of the fingerprinted functions. Check the
+        // collection loads against the offsets used by the controller hook.
+        const auto field = [&](uint32_t operand) {
+            return read<uint32_t>(image.region(operand, 4, executable), 0);
+        };
+        if (field(build.findLoader + 0x26) != build.layout.loaderCollection ||
+            field(build.findLoader + 0x1dd) != build.layout.secondLoaderCollection ||
+            field(build.findDozer + 0x6) != build.layout.dozerCollection)
+            throw std::runtime_error("Vehicle collection layout differs from lookup code");
+    } else if (full) {
         const auto loader = image.relative(build.findLoader + 0x14);
         checkFunction(image, loader, fullLoaderLookupCode, "loader collection lookup");
         // Earlier builds share one lookup. Builds since 27366926 have two copies with

@@ -248,10 +248,10 @@ CI builds, tests and uploads packages for both platforms. Hardware VR checks
 must run on the target system.
 
 ``tools/generate_game_signatures.py`` regenerates the checked-in fingerprints
-from the six reference executables named in its help. It uses Capstone 5.0.7
+from the seven reference executables named in its help. It uses Capstone 5.0.7
 and pefile 2024.8.26. Building or running the launcher uses the checked-in data.
 Set ``DTVR_TEST_FULL_EXE`` to a full-game executable from build 27140130,
-27184849, 27290801, 27366926 or 27489676 (``staging3``) and install pefile to
+27184849, 27290801, 27366926, 27489676 or 27535554 (``staging3``) and install pefile to
 include the game hook regression cases in the Python test suite.
 
 Checking a Steam update
@@ -301,7 +301,9 @@ After review, add the verified routines and hash to
 game profile, rebuild, and rerun the updater and regression tests. Keep local
 executables and disassembly out of commits and release packages.
 
-To replay the update to ``staging3`` in the Python tests, set
-``DTVR_TEST_UPDATE_FROM`` to the build 27290801 executable and
-``DTVR_TEST_FULL_EXE`` to the build 27489676 executable. This optional test
-checks all proposed addresses and fingerprints against the verified profile.
+To replay the latest ``staging3`` update in the Python tests, set
+``DTVR_TEST_UPDATE_FROM`` to the build 27489676 executable and
+``DTVR_TEST_FULL_EXE`` to the build 27535554 executable. This optional test
+uses the reviewed overrides for six routines and checks the resulting addresses
+and fingerprints against the verified profile. The earlier comparison from
+27290801 to 27489676 also works.

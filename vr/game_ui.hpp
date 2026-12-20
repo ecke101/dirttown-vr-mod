@@ -4,6 +4,7 @@
 #include "controller_mapping.hpp"
 #include <cstddef>
 #include <cstring>
+#include <type_traits>
 
 namespace dtvr {
 // ImGui 1.92.9 on both verified editions. The desktop game can own input
@@ -151,7 +152,14 @@ inline size_t jobVectorSize(const JobSelection& vector, size_t stride, size_t li
     return std::min((last - first) / stride, limit);
 }
 
-inline JobSelection taskCardSelection(const JobSelection& pinned, uint8_t* storage, size_t jobs) {
+using CountedJobSelection = CountedVector<uint8_t>;
+
+inline size_t jobVectorSize(const CountedJobSelection& vector, size_t, size_t limit) {
+    return std::min(vector.count(), limit);
+}
+
+template <class Vector>
+inline Vector taskCardSelection(const Vector& pinned, uint8_t* storage, size_t jobs) {
     const auto count = jobVectorSize(pinned, 1, jobs);
     if (count && std::any_of(pinned.first, pinned.first + count, [](uint8_t v) {
             return v != 0;
@@ -159,7 +167,10 @@ inline JobSelection taskCardSelection(const JobSelection& pinned, uint8_t* stora
         return pinned;
     // The tracker can have no pins even while the site has a current job list.
     std::fill(storage, storage + jobs, uint8_t{1});
-    return {storage, storage + jobs, storage + jobs};
+    if constexpr (std::is_same_v<Vector, CountedJobSelection>)
+        return {storage, jobs, jobs};
+    else
+        return {storage, storage + jobs, storage + jobs};
 }
 
 class GameUi {

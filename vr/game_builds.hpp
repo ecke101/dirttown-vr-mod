@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -43,7 +44,20 @@ struct GameLayout {
     uint32_t equippedTool;
     // Relative to the machine in the full game and the dozer in the demo.
     uint32_t gradeHold, tiltLocked;
+    bool countedVectors = false;
 };
+
+// Since 27535554 the machine list, jobs and pinned flags store element
+// counts instead of end pointers.
+template <class T> struct CountedVector {
+    const T* first;
+    std::size_t size, capacity;
+
+    std::size_t count() const {
+        return first && size <= capacity ? size : 0;
+    }
+};
+static_assert(sizeof(CountedVector<uint8_t>) == 24);
 
 struct TaskCardLayout {
     uint32_t worldFromStack, selectionFromStack, jobs;

@@ -58,7 +58,7 @@ Compatibility and troubleshooting
 ---------------------------------
 
 * Hook installation verified for **Dirt Town** builds **27140130**, **27184849**,
-  **27290801**, **27366926** and **27489676** (Steam beta ``staging3``), and
+  **27290801**, **27366926**, **27489676** and **27535554** (Steam beta ``staging3``), and
   for **Dirt Town Demo** builds **26658761** and **26690600**.
 * The mod locates its hooks automatically at launch. Updates can move the hook
   addresses and still work if the required code and layouts match. A build
