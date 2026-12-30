@@ -61,8 +61,11 @@ static_assert(sizeof(CountedVector<uint8_t>) == 24);
 
 struct TaskCardLayout {
     uint32_t worldFromStack, selectionFromStack, jobs;
-    // World-relative arguments to the game's task widget, in calling order.
+    // Arguments to the game's task widget, in calling order.
     uint32_t widgetState, active, arg3, arg4, arg5, arg6, arg8;
+    // Zero means inline in the world. In staging5 active, args 3, 4 and 8
+    // share one parent object, while arg 5 belongs to another.
+    uint32_t statePointer = 0, arg5Pointer = 0;
 };
 
 struct GameBuild {
@@ -71,6 +74,7 @@ struct GameBuild {
     std::array<uint32_t, 2> playCallers;
     uint32_t onFoot, findLoader, findDozer, sdlApiTable, selectTool;
     uint32_t guiContext, setUiScale, nativeUiScale;
+    uint32_t loadControls, loadControlsEnd, readFloat;
     uint32_t playUiCaller, finalizePlayUiCaller, taskVisibilityOffset, pauseVisibilityOffset, taskWidget;
     TaskCardLayout taskCard;
     GameLayout layout;

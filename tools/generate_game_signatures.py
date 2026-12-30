@@ -102,6 +102,20 @@ FULL_27535554 = {
     "taskWidget": 0x130E040, "selectTool": 0xD345C0, "bindingDefaults": 0x9AD0,
 }
 
+FULL_27700264 = {
+    "render": 0xBF79E0, "vertex": 0x1325020, "fragment": 0x13250E0,
+    "projection": 0xE4200, "resize": 0xBC9310, "submit": 0x145D700,
+    "analog": 0xF070, "onFoot": 0xC33CB0, "findLoader": 0xC33FF0,
+    "findDozer": 0xC30FE0, "play1": 0x8F8010, "play2": 0x970D10,
+    "targets": 0xBC9080, "view": 0xBE8E10, "walkerLookup": 0xC26CA0,
+    "sdlInit": 0x12EECB0, "sdlPopulate": 0x12E9F80,
+    "drawUi": 0x17D9B50, "uiNewFrame": 0x17D8640,
+    "syncUiScale": 0x94BA20, "setUiScale": 0x1242170,
+    "playUi": 0x919240, "finalizeUi": 0x17515B0,
+    "taskWidget": 0x11D8F30, "selectTool": 0xC41360, "bindingDefaults": 0x2130,
+    "loadControls": 0x53CC0, "readFloat": 0x127AFA0,
+}
+
 # In generation order: SHA-256, routine RVAs and SDL API table RVA.
 FULL_BUILDS = {
     27140130: ("2c00bcf74f0c00ba3afa26fb5290cf8ffe9e77e64d12885ad0e3b2d5cff731ee",
@@ -116,6 +130,8 @@ FULL_BUILDS = {
                FULL_27489676, 0x1D18EE0),
     27535554: ("9f02cd8c62056b51927afb3ed1f094f2ffa8d0e5589c74083d604a2231cc906c",
                FULL_27535554, 0x1D19F00),
+    27700264: ("e657244cd510d797dbb0f9dce853051fdbb509ecb1f228be1060a4d8a7b14dcc",
+               FULL_27700264, 0x1B4B520),
 }
 
 # Each row describes a verified SDL API slot. The first two operands belong

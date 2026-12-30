@@ -43,6 +43,7 @@ void verifyModLoaderUi() {
         {0x909040, 0x5aa0, 0xf357, 0x91b6, 0x4500000, false},
         {0x985230, 0x5d60, 0xf61a, 0x94c6, 0x4800000, false},
         {0x969d30, 0x7600, 0x10d74, 0xa916, 0x4900000, false},
+        {0x919240, 0x6e2f, 0xb74d, 0xb7d8, 0x4900000, false},
     };
     for (const auto& f : fixtures) {
         const unsigned length = f.classic ? 8 : 7;
@@ -51,6 +52,8 @@ void verifyModLoaderUi() {
         original.replace(f.mouse, length, f.classic ? "\x40\x3a\xb4\x24\x90\x02\0\0"
                                                      : "\x3a\x9c\x24\xf0\x02\0\0",
                          length);
+        if (f.rva == 0x919240)
+            original.replace(f.mouse, length, "\x3a\x84\x24\x60\x04\0\0", length);
         auto patched = original;
         auto branch = [&](uint32_t at, char opcode, uint32_t entry) {
             patched[at] = opcode;
@@ -949,6 +952,14 @@ void verifyEyeDistance() {
 }
 void verifyGameTuning() {
     using namespace dtvr;
+    std::array<char, 0x50> frame{};
+    const char* key = "cab.pitch_deg.trailing";
+    size_t length = 13;
+    std::memcpy(frame.data() + 0x40, &length, sizeof(length));
+    require(controlKey(frame.data()).empty(), "Accepted a null controls key");
+    std::memcpy(frame.data() + 0x48, &key, sizeof(key));
+    require(controlKey(frame.data()) == "cab.pitch_deg", "Ignored the controls key length");
+
     // Synthetic image: tuning names, then the game's registration pattern
     // "lea rdx, [rip+name]; mov rcx, rbp; call reader" for each name.
     std::string image(0x400, '\xcc');

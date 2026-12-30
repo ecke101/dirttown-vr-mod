@@ -789,14 +789,18 @@ template <class Vector> SiteJobs drawFullGameTasks(char* stack) {
     const auto count = dtvr::jobVectorSize(jobs, 0xd0, fallback.size());
     if (!count)
         return SiteJobs::empty;
+    auto* state = layout.statePointer ? at<char*>(world, layout.statePointer) : world;
+    auto* arg5Base = layout.arg5Pointer ? at<char*>(world, layout.arg5Pointer) : world;
+    if (!state || !arg5Base)
+        return SiteJobs::unknown;
     const auto selection = dtvr::taskCardSelection(
         at<Vector>(stack, layout.selectionFromStack), fallback.data(), count);
     using DrawTasks = float (*)(void*, bool, void*, void*, void*, float, const Vector*,
                                 void*, const Vector*);
     const auto draw = reinterpret_cast<DrawTasks>(base + gameBuild.taskWidget);
-    draw(world + layout.widgetState, at<uint8_t>(world, layout.active) != 0, world + layout.arg3,
-         world + layout.arg4, world + layout.arg5, at<float>(world, layout.arg6), &jobs,
-         world + layout.arg8, &selection);
+    draw(world + layout.widgetState, at<uint8_t>(state, layout.active) != 0, state + layout.arg3,
+         state + layout.arg4, arg5Base + layout.arg5, at<float>(world, layout.arg6), &jobs,
+         state + layout.arg8, &selection);
     return SiteJobs::available;
 }
 
@@ -1293,21 +1297,33 @@ bool install(uintptr_t rva, void* hook, void** original) {
 std::vector<dtvr::TunableOverride> tuningOverrides;
 using TunableReader = void (*)(void*, const char*, float*);
 TunableReader tunableOriginal = nullptr;
-void tunableHook(void* table, const char* name, float* value) {
-    tunableOriginal(table, name, value);
-    if (!name || !value)
-        return;
-    const std::string_view key(name);
+float applyTuning(std::string_view key, float value) {
     const bool camera = key.rfind("cab.", 0) == 0 || key.rfind("chase.", 0) == 0 ||
                         key.rfind("camera.", 0) == 0;
     for (const auto& tuning : tuningOverrides)
         if (key == tuning.name) {
-            log("Game tuning %s: %.3f -> %.3f (%s)", name, *value, tuning.value, tuning.source);
-            *value = tuning.value;
-            return;
+            log("Game tuning %s: %.3f -> %.3f (%s)", tuning.name.c_str(), value, tuning.value,
+                tuning.source);
+            return tuning.value;
         }
     if (camera)
-        log("Game tuning %s = %.3f", name, *value);
+        log("Game tuning %.*s = %.3f", static_cast<int>(key.size()), key.data(), value);
+    return value;
+}
+void tunableHook(void* table, const char* name, float* value) {
+    tunableOriginal(table, name, value);
+    if (name && value)
+        *value = applyTuning(name, *value);
+}
+using FloatReader = float (*)(void*, float);
+FloatReader floatOriginal = nullptr;
+float floatHook(void* node, float fallback) {
+    const auto caller = reinterpret_cast<uintptr_t>(DT_CALLER) - base;
+    const auto value = floatOriginal(node, fallback);
+    // This converter also handles unrelated files. Only inspect the verified loader's frame.
+    if (caller < gameBuild.loadControls || caller >= gameBuild.loadControlsEnd)
+        return value;
+    return applyTuning(dtvr::controlKey(DT_CALLER_STACK), value);
 }
 // Machine data tables: float reader(table, key, fallback). Shared by most of
 // the game's data loading, so keep the common path to a few compares.
@@ -1344,12 +1360,20 @@ std::optional<dtvr::TunableOverride> installTuning(std::string_view image) {
     for (const auto& line : rejected)
         log("Ignoring invalid [game_tuning] line in controls.ini: %s", line.c_str());
     log("Game tuning: %zu override(s) in controls.ini", tuningOverrides.size());
-    const auto reader = dtvr::findTunableReader(image);
-    if (!reader || !install(*reader, reinterpret_cast<void*>(tunableHook),
-                            reinterpret_cast<void**>(&tunableOriginal)))
-        log("Game tuning: camera tuning reader unavailable");
-    else
-        log("Game tuning: camera tuning reader at %x", *reader);
+    if (gameBuild.readFloat) {
+        if (install(gameBuild.readFloat, reinterpret_cast<void*>(floatHook),
+                    reinterpret_cast<void**>(&floatOriginal)))
+            log("Game tuning: camera tuning reader at %x", gameBuild.readFloat);
+        else
+            log("Game tuning: camera tuning reader unavailable");
+    } else {
+        const auto reader = dtvr::findTunableReader(image);
+        if (!reader || !install(*reader, reinterpret_cast<void*>(tunableHook),
+                                reinterpret_cast<void**>(&tunableOriginal)))
+            log("Game tuning: camera tuning reader unavailable");
+        else
+            log("Game tuning: camera tuning reader at %x", *reader);
+    }
     const auto table = dtvr::findTableReader(image);
     if (!table || !install(*table, reinterpret_cast<void*>(tableHook),
                            reinterpret_cast<void**>(&tableOriginal))) {

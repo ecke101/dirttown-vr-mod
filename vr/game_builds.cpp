@@ -262,6 +262,11 @@ struct GameProfile {
     int32_t secondLoaderLookupDelta = 0;
     uint32_t walkerLookupCall = 0x4d;
     bool inlineVehicleLookups = false;
+    uint32_t secondLoaderField = 0x1dd;
+    // When onFoot inlines the search, selectTool still calls the walker lookup.
+    uint32_t onFootCall = 0, selectToolCall = 0;
+    uint32_t alternateDefaultsCall = 0;
+    CodeSignature loadControls{}, readFloat{};
 };
 
 constexpr GameProfile profiles[]{
@@ -369,6 +374,23 @@ constexpr GameProfile profiles[]{
       0x5ec, 0x5fc, true},
      {0x1b0af, 0xd40, 0x5f78, 0x5ea8, 0x16838, 0x16818, 0x2500, 0x16c90, 0x11920, 0x2408},
      true, 0x8490, {0x13b0, 0x1420, 0x1490, 0x1500}, 0, 0x43, true},
+    {GameEdition::full, // 27700264 (staging5)
+     build27700264RenderCode, fullResizeCode, build27489676TargetsCode, build27700264ViewCode,
+     build27290801SubmitCode,
+     build27700264AnalogCode, build27700264OnFootCode, build27535554WalkerLookupCode,
+     build27700264FindLoaderCode, build27700264FindDozerCode, build27700264SelectToolCode,
+     build27700264Play1Code, build27700264Play2Code, build27700264PlayUiCode,
+     build27290801SyncUiScaleCode, build27700264TaskWidgetCode,
+     build27700264BindingDefaultsCode,
+     0x297, 0x15d, 0x81b, 0x3493,
+     0xb48e, 0xc3cb, 0x14180, 0xe28, 0xe22,
+     0x253, 0xec,
+     {0x7f8, 0x870, 0x1860, 0x18d8},
+     {fullViewSize, 0x138, 0xba8, 0x140, 0x11a4c, 0x11820, 0xe790, 0xe798, 0xe770, 0x820,
+      0x5ec, 0x5fc, true},
+     {0x1b7af, 0x10a0, 0x4128, 0x4058, 0x200, 0x1e0, 0x120, 0x450, 0xe328, 0x28, 0xae8, 0x12498},
+     true, 0x861f, {0x1680, 0x16f8, 0x1770, 0x17e8}, 0, 0x5e, true, 0x1cd, 0x8576, 0x14ac9, 0x47d,
+     build27700264LoadControlsCode, build27700264ReadFloatCode},
 };
 
 void checkBinding(const GameImage& image, uint32_t row, std::string_view name, uint8_t channel) {
@@ -390,6 +412,13 @@ void checkBindings(const GameImage& image, uint32_t analog, const GameProfile& p
     if (profile.bindingDefaults.size) {
         // The game now copies the default rows into a vector on first use.
         checkFunction(image, table, profile.bindingDefaults, "default input binding initializer");
+        if (profile.alternateDefaultsCall) {
+            // Both grouped and ungrouped paths initialize and read the same vector.
+            checkTarget(image, analog + profile.alternateDefaultsCall, table, "binding initializer");
+            const auto vector = image.relative(table + 0xf3);
+            checkTarget(image, analog + 0x106, vector, "grouped bindings");
+            checkTarget(image, analog + 0x26f, vector, "ungrouped bindings");
+        }
         table = image.relative(table + profile.defaultRowsOperand) + 8;
     }
     constexpr std::array<std::string_view, 4> names{"loader.lift", "loader.curl",
@@ -507,8 +536,14 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     if (full) {
         checkFunction(image, image.relative(hooks.render + profile.viewCall), profile.view,
                       "view uniforms");
-        checkFunction(image, image.relative(build.onFoot + profile.walkerLookupCall), profile.walkerLookup,
-                      "walker collection lookup");
+        auto walkerCaller = build.onFoot;
+        if (profile.selectToolCall) {
+            checkTarget(image, playUi + profile.onFootCall, build.onFoot, "on-foot check");
+            checkTarget(image, playUi + profile.selectToolCall, build.selectTool, "tool selection");
+            walkerCaller = build.selectTool;
+        }
+        checkFunction(image, image.relative(walkerCaller + profile.walkerLookupCall),
+                      profile.walkerLookup, "walker collection lookup");
     }
     if (profile.inlineVehicleLookups) {
         // Both searches are part of the fingerprinted functions. Check the
@@ -517,7 +552,7 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
             return read<uint32_t>(image.region(operand, 4, executable), 0);
         };
         if (field(build.findLoader + 0x26) != build.layout.loaderCollection ||
-            field(build.findLoader + 0x1dd) != build.layout.secondLoaderCollection ||
+            field(build.findLoader + profile.secondLoaderField) != build.layout.secondLoaderCollection ||
             field(build.findDozer + 0x6) != build.layout.dozerCollection)
             throw std::runtime_error("Vehicle collection layout differs from lookup code");
     } else if (full) {
@@ -535,6 +570,20 @@ GameBuild resolveHooks(const GameImage& image, const GameProfile& profile, uint3
     }
 
     checkBindings(image, hooks.analog, profile);
+    if (profile.loadControls.size) {
+        // Optional controls.toml overrides. Verify the caller's stack layout and
+        // the float reader used for pitch, follow share and follow smoothing.
+        const auto caller = findOptionalFunction(image, profile.loadControls, "controls loader");
+        if (caller) {
+            const auto reader = image.relative(caller + 0x15e4);
+            if (matches(image, reader, profile.readFloat) &&
+                image.relative(caller + 0x16bf) == reader && image.relative(caller + 0x1708) == reader) {
+                build.loadControls = caller;
+                build.loadControlsEnd = caller + profile.loadControls.size;
+                build.readFloat = reader;
+            }
+        }
+    }
     build.directDozerSticks = profile.dozerStickBindingRows[0] != 0;
     resolveSdl(image, build);
     return build;

@@ -67,6 +67,16 @@ inline std::optional<uint32_t> findTableReader(std::string_view image) {
     return findReader(image, {"seat_hz", "seat_damping", "seat_travel"});
 }
 
+// In staging5 the controls loader keeps a length and pointer in its frame
+// while converting the selected TOML value to a float.
+inline std::string_view controlKey(const char* stack) {
+    size_t length;
+    const char* data;
+    std::memcpy(&length, stack + 0x40, sizeof(length));
+    std::memcpy(&data, stack + 0x48, sizeof(data));
+    return data && length <= 256 ? std::string_view(data, length) : std::string_view{};
+}
+
 struct TunableOverride {
     std::string name;
     float value;

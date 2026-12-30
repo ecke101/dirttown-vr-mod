@@ -57,9 +57,10 @@ adjustments, controller profiles and eye-distance shortcuts.
 Compatibility and troubleshooting
 ---------------------------------
 
-* Hook installation verified for **Dirt Town** builds **27140130**, **27184849**,
-  **27290801**, **27366926**, **27489676** and **27535554** (Steam beta ``staging3``), and
-  for **Dirt Town Demo** builds **26658761** and **26690600**.
+* Hook installation verified for **Dirt Town** build **27700264** (Steam beta
+  ``staging5``), earlier builds **27535554**, **27489676**, **27366926**,
+  **27290801**, **27184849** and **27140130**, and **Dirt Town Demo** builds
+  **26658761** and **26690600**.
 * The mod locates its hooks automatically at launch. Updates can move the hook
   addresses and still work if the required code and layouts match. A build
   that fails these checks is rejected before the game starts.

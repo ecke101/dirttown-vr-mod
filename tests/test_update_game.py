@@ -96,15 +96,19 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(update.ranked_matches(Counter({1: 6, 2: 3})), [1])
 
     @unittest.skipUnless(os.environ.get("DTVR_TEST_UPDATE_FROM") and os.environ.get("DTVR_TEST_FULL_EXE"),
-                         "requires a pair of staging3 update reference executables")
-    def test_replay_staging3_update(self):
-        from tools.generate_game_signatures import FULL_BUILDS
+                         "requires a pair of staging update reference executables")
+    def test_replay_staging_update(self):
+        from tools.generate_game_signatures import FULL_BUILDS, Image, emit_changes
 
         before = Path(os.environ["DTVR_TEST_UPDATE_FROM"])
         after = Path(os.environ["DTVR_TEST_FULL_EXE"])
         digest = sha256(after.read_bytes()).hexdigest()
         overrides = {}
-        if digest == FULL_BUILDS[27535554][0]:
+        if digest == FULL_BUILDS[27700264][0]:
+            prior, build, task_call, changes = 27535554, 27700264, "0x14180", 12
+            overrides = {name: FULL_BUILDS[build][1][name] for name in
+                         ("analog", "onFoot", "findDozer", "selectTool", "taskWidget", "bindingDefaults")}
+        elif digest == FULL_BUILDS[27535554][0]:
             prior, build, task_call, changes = 27489676, 27535554, "0x155ed", 12
             # These routines needed manual identification after the vector layout change.
             overrides = {name: FULL_BUILDS[build][1][name] for name in
@@ -118,9 +122,23 @@ class UpdateTests(unittest.TestCase):
             update.compare(after, build, digest, before, overrides, self.root)
         report = json.loads((self.root / "report.json").read_text())
         resolved = {name: int(info["rva"], 16) for name, info in report["routines"].items() if "rva" in info}
+        generated = (self.root / "candidates.inc").read_text().split("\n", 1)[1]
+        self.assertEqual(generated.count("inline constexpr CodeSignature"), changes)
+        # The controls.toml routines have no counterpart in the old profile.
+        # Verify their call sites and generate their fingerprints separately.
+        if build == 27700264:
+            image = Image(after, digest)
+            self.addCleanup(image.pe.close)
+            controls = {name: routines[name] for name in ("loadControls", "readFloat")}
+            for offset in (0x15E4, 0x16BF, 0x1708):
+                self.assertEqual(image.relative(controls["loadControls"] + offset), controls["readFloat"])
+            with redirect_stdout(io.StringIO()) as extra:
+                emit_changes(build, image, controls, {})
+            generated += extra.getvalue()
+            resolved.update(controls)
+            self.assertEqual(report["routines"]["selectTool"]["calls"]["walkerLookup"], ["0x5e"])
+            self.assertEqual(report["routines"]["analog"]["calls"]["bindingDefaults"], ["0x253", "0x47d"])
         self.assertEqual(resolved, routines)
         self.assertEqual(int(report["sdl_table"], 16), table)
         self.assertEqual(report["routines"]["playUi"]["calls"]["taskWidget"], [task_call])
-        generated = (self.root / "candidates.inc").read_text().split("\n", 1)[1]
-        self.assertEqual(generated.count("inline constexpr CodeSignature"), changes)
         self.assertIn(generated, (update.ROOT / "vr/game_signatures.inc").read_text())
